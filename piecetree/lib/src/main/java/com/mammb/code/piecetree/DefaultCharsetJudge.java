@@ -16,19 +16,20 @@ public final class DefaultCharsetJudge implements CharsetJudge {
     private static final double W_WEIRD = 20.0;
 
     @Override
-    public CharsetGuess judge(List<Charset> cands, boolean[] alive, ProbeStats s, CharsetGuess.Phase phase) {
-        if (s.fedBytes == 0) { // pure ASCII so far
+    public CharsetGuess judge(List<Charset> cands, boolean[] alive, ProbeStats stats, CharsetGuess.Phase phase) {
+        if (stats.fedBytes == 0) {
+            // pure ASCII so far
             return new CharsetGuess(cands.getFirst(), 1.0, phase, CharsetGuess.InvalidReport.NONE);
         }
         int best = -1;
         double bestCost = Double.MAX_VALUE, second = Double.MAX_VALUE;
-        for (int k = 0; k < cands.size(); k++) {
-            if (!alive[k]) continue;
-            double cost = (s.misses[k] * W_MISS + s.weird[k] * W_WEIRD) / s.fedBytes;
+        for (int i = 0; i < cands.size(); i++) {
+            if (!alive[i]) continue;
+            double cost = (stats.misses[i] * W_MISS + stats.weird[i] * W_WEIRD) / stats.fedBytes;
             if (cost < bestCost) {
                 second = bestCost;
                 bestCost = cost;
-                best = k;
+                best = i;
             } else if (cost < second) {
                 second = cost;
             }
@@ -40,8 +41,8 @@ public final class DefaultCharsetJudge implements CharsetJudge {
                 ? 0.5
                 : 1.0 - bestCost / second;
         var invalid = new CharsetGuess.InvalidReport(
-            s.misses[best],
-            Arrays.copyOf(s.missOffsets[best], s.missOffsetCount[best]));
+            stats.misses[best],
+            Arrays.copyOf(stats.missOffsets[best], stats.missOffsetCount[best]));
         return new CharsetGuess(cands.get(best), confidence, phase, invalid);
     }
 
