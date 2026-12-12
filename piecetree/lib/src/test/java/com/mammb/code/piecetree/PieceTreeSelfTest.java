@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class PieceTreeSelfTest {
 
-    private static int failures;
+    static int failures;
 
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("piece-selftest");

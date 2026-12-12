@@ -34,6 +34,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
     private final MemorySegment seg;
     private final LineBreaks lb;
     private final int bomLength;
+    private final Path path;
     private final ViewListener view;
 
     private volatile CharsetGuess guess;
@@ -42,12 +43,13 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
     private FileScanner scanner;
     private CompletableFuture<LineIndex> scanFuture;
 
-    private DocumentSource(Arena arena, MemorySegment seg, LineBreaks lb, int bomLength,
+    private DocumentSource(Arena arena, MemorySegment seg, LineBreaks lb, int bomLength, Path path,
                            CharsetGuess initial, ViewListener view) {
         this.arena = arena;
         this.seg = seg;
         this.lb = lb;
         this.bomLength = bomLength;
+        this.path = path;
         this.guess = initial;
         this.index = new LineIndex(seg, lb, new LineIndex.ChunkIndex[0], false);
         this.view = view;
@@ -68,12 +70,9 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
     public static DocumentSource open(Path path, ViewListener view, List<Charset> defaults,
                                       CharsetJudge judge, long chunkSize) throws IOException {
         Arena arena = Arena.ofShared();
-        MemorySegment seg;
-        try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
-            seg = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size(), arena);
-        }
+        MemorySegment seg = map(path, arena);
 
-        // Line-break scheme (and charset, if certain) from the head of the file.
+        // 1. Line-break scheme (and charset, if certain) from the head of the file.
         BomSniffer.Result head = BomSniffer.sniffBom(seg);
         if (head == null) head = BomSniffer.sniffUtf16WithoutBom(seg);
         LineBreaks lb = head != null ? head.lineBreaks() : LineBreaks.BYTE;
@@ -81,7 +80,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         boolean bomDecided = head != null && head.byteOrderMark();
         int bomLength = head != null ? head.bomLength() : 0;
 
-        // Quick synchronous probe of the first ~1 MiB so the first screen already uses a sane charset.
+        // 2. Quick synchronous probe of the first ~1 MiB so the first screen already uses a sane charset.
         long probeEnd = seg.byteSize();
         if (probeEnd > (1 << 20)) {
             long q = lb.nextLf(seg, (1 << 20) - lb.unit(), probeEnd);
@@ -92,12 +91,43 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         for (int k = 0; k < alive.length(); k++) { alive.set(k, 1); aliveFlags[k] = true; }
         ProbeStats headStats = new ChunkProbe(seg, lb, candidates, alive).scan(0, probeEnd);
         CharsetGuess initial = judge.judge(candidates, aliveFlags, headStats,
-                bomDecided ? CharsetGuess.Phase.BOM : CharsetGuess.Phase.PROVISIONAL);
+            bomDecided ? CharsetGuess.Phase.BOM : CharsetGuess.Phase.PROVISIONAL);
 
-        // Background pass: index + charset statistics for the whole file.
-        DocumentSource doc = new DocumentSource(arena, seg, lb, bomLength, initial, view);
+        // 3. Background pass: index + charset statistics for the whole file.
+        DocumentSource doc = new DocumentSource(arena, seg, lb, bomLength, path, initial, view);
         doc.scanner = new FileScanner(seg, lb, candidates, judge, bomDecided, doc, chunkSize);
         doc.scanFuture = doc.scanner.start();
+        return doc;
+    }
+
+    private static MemorySegment map(Path path, Arena arena) throws IOException {
+        try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
+            return ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size(), arena);
+        }
+    }
+
+    /**
+     * Opens a file whose line index is already known (it was built while the file was being written
+     * by {@link Saver}), so no scan is needed and the document is loaded immediately.
+     */
+    static DocumentSource adopt(Path path, CharsetGuess guess, LineBreaks lb,
+                                LineIndex.ChunkIndex[] chunks, ViewListener view) throws IOException {
+        Arena arena = Arena.ofShared();
+        MemorySegment seg;
+        try {
+            seg = map(path, arena);
+        } catch (IOException | RuntimeException e) {
+            arena.close();
+            throw e;
+        }
+        // The BOM may have been edited away (or added), so look at the bytes that are really there.
+        BomSniffer.Result bom = BomSniffer.sniffBom(seg);
+        int bomLength = bom != null && bom.charset().equals(guess.charset()) ? bom.bomLength() : 0;
+        CharsetGuess g = new CharsetGuess(guess.charset(), guess.confidence(), CharsetGuess.Phase.FINAL, guess.invalid());
+        DocumentSource doc = new DocumentSource(arena, seg, lb, bomLength, path, g, view);
+        doc.index = new LineIndex(seg, lb, chunks, true);
+        doc.loaded = true;
+        doc.scanFuture = CompletableFuture.completedFuture(doc.index);
         return doc;
     }
 
@@ -126,6 +156,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
     public LineIndex index() { return index; }
     public boolean isLoaded() { return loaded; }
     public long size() { return seg.byteSize(); }
+    public Path path() { return path; }
     public MemorySegment segment() { return seg; }
     public LineBreaks lineBreaks() { return lb; }
     public CompletableFuture<LineIndex> loadFuture() { return scanFuture; }

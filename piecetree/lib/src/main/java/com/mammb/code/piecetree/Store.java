@@ -15,6 +15,9 @@ interface Store {
 
     void copy(long offset, byte[] dst, int dstPos, int len);
 
+    /** Zero-copy view of [offset, offset + len); the range must not span two internal chunks. */
+    MemorySegment view(long offset, long len);
+
     /** The memory-mapped original file; line queries are answered by the (complete) sparse index. */
     final class Original implements Store {
         private final MemorySegment seg;
@@ -34,6 +37,8 @@ interface Store {
         @Override public void copy(long offset, byte[] dst, int dstPos, int len) {
             MemorySegment.copy(seg, JAVA_BYTE, offset, dst, dstPos, len);
         }
+
+        @Override public MemorySegment view(long offset, long len) { return seg.asSlice(offset, len); }
 
         long totalLf() { return index.lineCount() - 1; }
     }

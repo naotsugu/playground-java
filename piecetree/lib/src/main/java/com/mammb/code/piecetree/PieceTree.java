@@ -1,6 +1,8 @@
 package com.mammb.code.piecetree;
 
 import com.mammb.code.piecetree.Piece.Source;
+import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -13,21 +15,29 @@ import java.util.List;
 /**
  * Editable view over an immutable original file plus an append-only add buffer.
  *
- * <p>The sequence of {@link Piece}s is kept in a B+Tree with up to N entries per node (default 32).
- * Every internal node stores, per child, the byte length and LF count of that child's subtree in
- * two flat {@code long[]} arrays, so a descent is a linear scan over contiguous memory (about
- * four cache lines for N = 32) and the tree is only 2 to 3 levels deep even for millions of
- * pieces. Leaves hold the pieces in struct-of-arrays form (no object per piece).
- *
+ * <h2>Structure</h2>
+ * A B+Tree with up to N entries per node (default 32). A node is a <em>sequence of weighted
+ * entries</em>; this is the same shape for both node kinds:
  * <ul>
- *   <li>offset to line, line to offset, read, insert, delete: O(log_N P)</li>
- *   <li>continuous typing: the piece ending at the caret grows <em>in place</em>
- *       (one add per level, no allocation, no split/merge)</li>
- *   <li>range reads walk the leaves sequentially, which is what viewport rendering needs</li>
+ *   <li>every entry has a weight: {@code bytes[i]} and {@code lfs[i]} (bytes / LF units covered);
+ *       the arrays live in the base class, so one descent loop serves internal nodes and leaves;</li>
+ *   <li>every entry has a payload: an {@link Internal} entry points to a child node, a {@link Leaf}
+ *       entry says where its bytes live in a store ({@code start}, {@code lfBefore}, {@code added}).</li>
  * </ul>
+ * A {@link Piece} is "payload + weight" of one leaf entry. It is materialised only at the edges
+ * (undo history, cut results, add-buffer results) and only through {@code Leaf.piece(i)} /
+ * {@code Leaf.setPiece(i, p)}, the counterpart of {@code Internal.child(i)} / {@code setChild(i, c)}.
  *
- * <p>Deletion never merges or borrows between nodes; nodes may become sparse and are dropped
- * when empty. A periodic check rebuilds the whole tree in O(P) when it has become too sparse.
+ * <h2>Cost</h2>
+ * <ul>
+ *   <li>offset to line, line to offset, read, insert, delete: O(log_N P); a descent is a linear scan
+ *       over contiguous {@code long[]}s (4 cache lines for N = 32), 2 to 3 levels for millions of pieces;</li>
+ *   <li>continuous typing: the piece ending at the caret grows in place, one addition per level,
+ *       nothing allocated, nothing split or merged;</li>
+ *   <li>range reads walk leaves sequentially (viewport rendering).</li>
+ * </ul>
+ * Deletion never merges or borrows between nodes; empty nodes are dropped, and a periodic check
+ * repacks the whole tree in O(P) when it has become sparse.
  *
  * <p>All offsets are byte offsets and must be code-unit aligned (1 byte, 2 for UTF-16). Requires a
  * fully loaded {@link DocumentSource}; keep the UI read-only until then. Not thread-safe.
@@ -35,38 +45,120 @@ import java.util.List;
 public final class PieceTree {
 
     public static final int DEFAULT_FANOUT = 32;
+    private static final int MAX_HEIGHT = 32;
+
+    /** Receives the document's bytes, in order, as views into the stores (used by {@link Saver}). */
+    interface SegmentSink {
+        void accept(MemorySegment bytes) throws IOException;
+    }
 
     // ---- Nodes ----------------------------------------------------------------------------------
 
-    /** Arrays have {@code cap + 2} slots: an operation may overfill a node before it is split. */
+    /**
+     * A sequence of {@code count} weighted entries. Arrays have {@code cap + 2} slots because an
+     * operation may overfill a node by up to two entries before it is split.
+     */
     private abstract static class Node {
-        int childCount;
-        final long[] len;      // internal: subtree bytes of child i / leaf: piece length
-        final long[] lf;       // internal: subtree LFs of child i   / leaf: piece LF count
+        int count;
+        final long[] bytes;     // weight: bytes covered by entry i (Internal: its subtree, Leaf: the piece)
+        final long[] lfs;       // weight: LF units covered by entry i
 
-        Node(int slots) { len = new long[slots]; lf = new long[slots]; }
+        Node(int slots) {
+            bytes = new long[slots];
+            lfs = new long[slots];
+        }
 
-        long sumLen() { long s = 0; for (int i = 0; i < childCount; i++) s += len[i]; return s; }
-        long sumLf() { long s = 0; for (int i = 0; i < childCount; i++) s += lf[i]; return s; }
+        final long sumBytes() { long s = 0; for (int i = 0; i < count; i++) s += bytes[i]; return s; }
+        final long sumLfs() { long s = 0; for (int i = 0; i < count; i++) s += lfs[i]; return s; }
+
+        /** Opens a free slot at index i; weights and payload shift right. */
+        final void insertSlot(int i) {
+            int tail = count - i;
+            if (tail > 0) {
+                System.arraycopy(bytes, i, bytes, i + 1, tail);
+                System.arraycopy(lfs, i, lfs, i + 1, tail);
+                shiftPayloadRight(i, tail);
+            }
+            count++;
+        }
+
+        /** Moves the upper half of the entries into a new right sibling and returns it. */
+        final Node splitHalf() {
+            int keep = (count + 1) >>> 1, mv = count - keep;
+            Node right = newEmpty();
+            System.arraycopy(bytes, keep, right.bytes, 0, mv);
+            System.arraycopy(lfs, keep, right.lfs, 0, mv);
+            movePayload(right, keep, mv);
+            right.count = mv;
+            count = keep;
+            return right;
+        }
+
+        // The base class owns the weights; subclasses own the payload.
+        abstract Node newEmpty();
+        abstract void shiftPayloadRight(int i, int tail);
+        abstract void movePayload(Node to, int from, int n);
     }
 
     private static final class Internal extends Node {
-        final Node[] children;
-        Internal(int slots) {
-            super(slots);
-            children = new Node[slots];
+        final Node[] child;                         // payload: child subtree
+
+        Internal(int slots) { super(slots); child = new Node[slots]; }
+
+        Node child(int i) { return child[i]; }
+
+        void setChild(int i, Node c) { child[i] = c; refresh(i); }
+
+        /** Re-reads the weight of entry i from its child (call after the child changed). */
+        void refresh(int i) { bytes[i] = child[i].sumBytes(); lfs[i] = child[i].sumLfs(); }
+
+        @Override Node newEmpty() { return new Internal(bytes.length); }
+
+        @Override void shiftPayloadRight(int i, int tail) { System.arraycopy(child, i, child, i + 1, tail); }
+
+        @Override void movePayload(Node to, int from, int n) {
+            System.arraycopy(child, from, ((Internal) to).child, 0, n);
+            Arrays.fill(child, from, from + n, null);
         }
     }
 
     private static final class Leaf extends Node {
-        final long[] start;
-        final long[] lfBefore;
-        final boolean[] added;      // false = ORIGINAL, true = ADDED
+        final long[] start;                         // payload: offset of the bytes inside the store
+        final long[] lfBefore;                      // payload: LF units in the store before 'start'
+        final boolean[] added;                      // payload: false = ORIGINAL, true = ADDED
+
         Leaf(int slots) {
             super(slots);
             start = new long[slots];
             lfBefore = new long[slots];
             added = new boolean[slots];
+        }
+
+        Piece piece(int i) {
+            return new Piece(added[i] ? Source.ADDED : Source.ORIGINAL, start[i], bytes[i], lfs[i], lfBefore[i]);
+        }
+
+        void setPiece(int i, Piece p) {
+            added[i] = p.source() == Source.ADDED;
+            start[i] = p.start();
+            lfBefore[i] = p.lfBefore();
+            bytes[i] = p.length();
+            lfs[i] = p.lfCount();
+        }
+
+        @Override Node newEmpty() { return new Leaf(bytes.length); }
+
+        @Override void shiftPayloadRight(int i, int tail) {
+            System.arraycopy(start, i, start, i + 1, tail);
+            System.arraycopy(lfBefore, i, lfBefore, i + 1, tail);
+            System.arraycopy(added, i, added, i + 1, tail);
+        }
+
+        @Override void movePayload(Node to, int from, int n) {
+            Leaf r = (Leaf) to;
+            System.arraycopy(start, from, r.start, 0, n);
+            System.arraycopy(lfBefore, from, r.lfBefore, 0, n);
+            System.arraycopy(added, from, r.added, 0, n);
         }
     }
 
@@ -87,7 +179,10 @@ public final class PieceTree {
     private final int slots;
     private final ArrayDeque<Edit> undoStack = new ArrayDeque<>();
     private final ArrayDeque<Edit> redoStack = new ArrayDeque<>();
+    private final Node[] pathNode = new Node[MAX_HEIGHT];      // scratch for the typing fast path
+    private final int[] pathIdx = new int[MAX_HEIGHT];
     private Node root;
+    private int height;                                        // 0 = the root is a Leaf
     private int editsSinceCheck;
 
     public PieceTree(DocumentSource doc) { this(doc, 1 << 20, LineIndex.STRIDE, DEFAULT_FANOUT); }
@@ -110,45 +205,45 @@ public final class PieceTree {
 
     // ---- Size and line queries ------------------------------------------------------------------
 
-    public long length() { return root.sumLen(); }
+    public long length() { return root.sumBytes(); }
 
-    public long lineCount() { return root.sumLf() + 1; }
+    public long lineCount() { return root.sumLfs() + 1; }
 
-    public int pieceCount() { long[] st = new long[2]; stats(root, st); return (int) st[1]; }
+    public int pieceCount() { long[] st = new long[2]; stats(root, height, st); return (int) st[1]; }
 
     /** Offset where {@code line} (0-based) starts, or -1 if there is no such line. */
     public long lineStart(long line) {
         if (line < 0 || line >= lineCount()) return -1;
         if (line == 0) return 0;
-        long k = line, base = 0;                        // k-th LF of the whole document
+        long k = line, base = 0;                        // looking for the k-th LF of the whole document
         Node node = root;
-        while (node instanceof Internal in) {
+        for (int h = height; ; h--) {                   // one loop for both node kinds
             int c = 0;
-            while (k > in.lf[c]) { k -= in.lf[c]; base += in.len[c]; c++; }
-            node = in.children[c];
+            while (k > node.lfs[c]) { k -= node.lfs[c]; base += node.bytes[c]; c++; }
+            if (h == 0) {
+                Leaf l = (Leaf) node;
+                long after = store(l.added[c]).offsetAfterLf(l.lfBefore[c] + k);
+                return base + (after - l.start[c]);
+            }
+            node = ((Internal) node).child(c);
         }
-        Leaf l = (Leaf) node;
-        int j = 0;
-        while (k > l.lf[j]) { k -= l.lf[j]; base += l.len[j]; j++; }
-        long after = store(l.added[j]).offsetAfterLf(l.lfBefore[j] + k);
-        return base + (after - l.start[j]);
     }
 
     /** Line (0-based) containing {@code offset}; offset == length() gives the last line. */
     public long lineOfOffset(long offset) {
         if (offset < 0 || offset > length()) throw new IndexOutOfBoundsException("offset " + offset);
-        if (offset == length()) return root.sumLf();
+        if (offset == length()) return root.sumLfs();
         long lf = 0;
         Node node = root;
-        while (node instanceof Internal in) {
+        for (int h = height; ; h--) {
             int c = 0;
-            while (offset >= in.len[c]) { offset -= in.len[c]; lf += in.lf[c]; c++; }
-            node = in.children[c];
+            while (offset >= node.bytes[c]) { offset -= node.bytes[c]; lf += node.lfs[c]; c++; }
+            if (h == 0) {
+                Leaf l = (Leaf) node;
+                return lf + store(l.added[c]).lfBefore(l.start[c] + offset) - l.lfBefore[c];
+            }
+            node = ((Internal) node).child(c);
         }
-        Leaf l = (Leaf) node;
-        int j = 0;
-        while (offset >= l.len[j]) { offset -= l.len[j]; lf += l.lf[j]; j++; }
-        return lf + store(l.added[j]).lfBefore(l.start[j] + offset) - l.lfBefore[j];
     }
 
     // ---- Reading --------------------------------------------------------------------------------
@@ -156,7 +251,7 @@ public final class PieceTree {
     public byte[] read(long offset, int len) {
         if (offset < 0 || len < 0 || offset + len > length()) throw new IndexOutOfBoundsException();
         byte[] dst = new byte[len];
-        copyOut(root, 0, offset, offset + len, dst);
+        copyOut(root, height, 0, offset, offset + len, dst);
         return dst;
     }
 
@@ -175,25 +270,39 @@ public final class PieceTree {
     }
 
     /** In-order walk of the leaves that touch [from, to); each leaf is a contiguous array scan. */
-    private void copyOut(Node node, long base, long from, long to, byte[] dst) {
+    private void copyOut(Node node, int h, long base, long from, long to, byte[] dst) {
         long cum = base;
-        if (node instanceof Internal in) {
-            for (int c = 0; c < in.childCount && cum < to; c++) {
-                long end = cum + in.len[c];
-                if (end > from) copyOut(in.children[c], cum, from, to, dst);
+        if (h > 0) {
+            Internal in = (Internal) node;
+            for (int c = 0; c < in.count && cum < to; c++) {
+                long end = cum + in.bytes[c];
+                if (end > from) copyOut(in.child(c), h - 1, cum, from, to, dst);
                 cum = end;
             }
             return;
         }
         Leaf l = (Leaf) node;
-        for (int j = 0; j < l.childCount && cum < to; j++) {
-            long end = cum + l.len[j];
+        for (int j = 0; j < l.count && cum < to; j++) {
+            long end = cum + l.bytes[j];
             if (end > from) {
                 long a = Math.max(from, cum), b = Math.min(to, end);
                 store(l.added[j]).copy(l.start[j] + (a - cum), dst, (int) (a - from), (int) (b - a));
             }
             cum = end;
         }
+    }
+
+    /** Streams the whole document, in order, as views into the stores (no copy). */
+    void streamTo(SegmentSink sink) throws IOException { stream(root, height, sink); }
+
+    private void stream(Node node, int h, SegmentSink sink) throws IOException {
+        if (h > 0) {
+            Internal in = (Internal) node;
+            for (int c = 0; c < in.count; c++) stream(in.child(c), h - 1, sink);
+            return;
+        }
+        Leaf l = (Leaf) node;
+        for (int j = 0; j < l.count; j++) sink.accept(store(l.added[j]).view(l.start[j], l.bytes[j]));
     }
 
     // ---- Editing (public) -----------------------------------------------------------------------
@@ -225,13 +334,13 @@ public final class PieceTree {
         if (coalesce && top != null && top.removed().isEmpty() && top.offset() + top.insertedLen() == offset) {
             undoStack.pollFirst();
             List<Piece> ins = new ArrayList<>(top.inserted());
-            Piece last = ins.getLast();
+            Piece last = ins.get(ins.size() - 1);
             if (canExtend(last, np)) ins.set(ins.size() - 1, extend(last, np)); else ins.add(np);
             undoStack.addFirst(new Edit(top.offset(), List.of(), ins));
         } else {
             undoStack.addFirst(new Edit(offset, List.of(), List.of(np)));
         }
-        if (!tryExtend(root, offset, np)) insertPiece(offset, np);
+        if (!tryExtend(offset, np)) insertPiece(offset, np);
     }
 
     public void delete(long offset, long len) {
@@ -291,187 +400,170 @@ public final class PieceTree {
     }
 
     /**
-     * If the piece that ends exactly at {@code off} is the immediately preceding add-buffer data,
-     * grows it in place: one pass down the tree, one addition per level, nothing allocated.
+     * If the entry that ends exactly at {@code off} is the add-buffer data written just before
+     * {@code np}, grows it in place. The growth is the same addition on every level, the leaf's
+     * own weight included; the payload (start, lfBefore) does not change. No allocation, no recursion.
      */
-    private boolean tryExtend(Node node, long off, Piece np) {
-        if (node instanceof Leaf l) {
-            long cum = 0;
-            for (int k = 0; k < l.childCount; k++) {
-                cum += l.len[k];
-                if (cum == off) {
-                    if (!l.added[k] || l.start[k] + l.len[k] != np.start() || !add.sameChunk(l.start[k], np.start()))
-                        return false;
-                    l.len[k] += np.length();
-                    l.lf[k] += np.lfCount();
-                    return true;
-                }
-                if (cum > off) return false;
-            }
-            return false;
+    private boolean tryExtend(long off, Piece np) {
+        Node node = root;
+        int depth = 0;
+        for (int h = height; h > 0; h--) {
+            int c = 0;
+            // A boundary offset belongs to the LEFT child, so the entry that ends at 'off' is found.
+            while (c < node.count - 1 && off > node.bytes[c]) { off -= node.bytes[c]; c++; }
+            pathNode[depth] = node;
+            pathIdx[depth++] = c;
+            node = ((Internal) node).child(c);
         }
-        Internal in = (Internal) node;
-        int c = 0;
+        Leaf leaf = (Leaf) node;
         long cum = 0;
-        while (c < in.childCount - 1 && off > cum + in.len[c]) { cum += in.len[c]; c++; }
-        if (!tryExtend(in.children[c], off - cum, np)) return false;
-        in.len[c] += np.length();
-        in.lf[c] += np.lfCount();
-        return true;
+        for (int j = 0; j < leaf.count; j++) {
+            cum += leaf.bytes[j];
+            if (cum > off) return false;
+            if (cum == off) {
+                if (!leaf.added[j] || leaf.start[j] + leaf.bytes[j] != np.start()
+                    || !add.sameChunk(leaf.start[j], np.start())) return false;
+                leaf.bytes[j] += np.length();
+                leaf.lfs[j] += np.lfCount();
+                for (int d = 0; d < depth; d++) {
+                    pathNode[d].bytes[pathIdx[d]] += np.length();
+                    pathNode[d].lfs[pathIdx[d]] += np.lfCount();
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---- Insert ---------------------------------------------------------------------------------
 
     private void insertPiece(long offset, Piece p) {
-        Node sib = insertRec(root, offset, p);
-        if (sib != null) root = newRoot(root, sib);
+        Node sib = insertRec(root, height, offset, p);
+        if (sib != null) growRoot(sib);
     }
 
     /** Returns the new right sibling if {@code node} had to split, else null. */
-    private Node insertRec(Node node, long off, Piece p) {
-        if (node instanceof Leaf l) {
+    private Node insertRec(Node node, int h, long off, Piece p) {
+        if (h == 0) {
+            Leaf l = (Leaf) node;
             int k = 0;
             long cum = 0;
-            for (; k < l.childCount; k++) {
+            for (; k < l.count; k++) {
                 if (off == cum) break;                                  // boundary before entry k
-                if (off < cum + l.len[k]) {                             // inside entry k: cut it in two
+                if (off < cum + l.bytes[k]) {                           // inside entry k: cut it in two
                     splitEntry(l, k, off - cum);
                     k++;
                     break;
                 }
-                cum += l.len[k];
+                cum += l.bytes[k];
             }
             leafInsert(l, k, p);
-            return l.childCount > cap ? splitLeaf(l) : null;
+            return l.count > cap ? l.splitHalf() : null;
         }
         Internal in = (Internal) node;
         int c = 0;
         long cum = 0;
         // A boundary offset goes to the LEFT child, so the insert lands right after the previous piece.
-        while (c < in.childCount - 1 && off > cum + in.len[c]) { cum += in.len[c]; c++; }
-        Node sib = insertRec(in.children[c], off - cum, p);
-        refresh(in, c);
-        if (sib != null) insertChild(in, c + 1, sib);
-        return in.childCount > cap ? splitInternal(in) : null;
+        while (c < in.count - 1 && off > cum + in.bytes[c]) { cum += in.bytes[c]; c++; }
+        Node sib = insertRec(in.child(c), h - 1, off - cum, p);
+        in.refresh(c);
+        if (sib != null) { in.insertSlot(c + 1); in.setChild(c + 1, sib); }
+        return in.count > cap ? in.splitHalf() : null;
     }
 
-    private Node newRoot(Node left, Node right) {
+    private void growRoot(Node right) {
+        if (height + 1 >= MAX_HEIGHT) throw new IllegalStateException("tree too deep");
         Internal r = new Internal(slots);
-        r.children[0] = left;
-        r.children[1] = right;
-        r.childCount = 2;
-        refresh(r, 0);
-        refresh(r, 1);
-        return r;
+        r.count = 2;
+        r.setChild(0, root);
+        r.setChild(1, right);
+        root = r;
+        height++;
     }
 
     // ---- Remove ---------------------------------------------------------------------------------
 
     private void removeRange(long from, long to, List<Piece> out) {
-        Node sib = removeRec(root, from, to, out);
-        if (sib != null) root = newRoot(root, sib);
-        while (root instanceof Internal in && in.childCount == 1) root = in.children[0];
-        if (root.childCount == 0) root = new Leaf(slots);
+        Node sib = removeRec(root, height, from, to, out);
+        if (sib != null) growRoot(sib);
+        while (height > 0 && root.count == 1) { root = ((Internal) root).child(0); height--; }
+        if (root.count == 0) { root = new Leaf(slots); height = 0; }
     }
 
     /**
      * Removes the local range [a, b) (0 <= a < b <= span of node), appending the removed pieces to
      * {@code out}. Children that become empty are dropped. Returns a right sibling only when a
-     * piece had to be cut in two and the leaf overflowed.
+     * piece had to be cut in two and the node overflowed.
      */
-    private Node removeRec(Node node, long a, long b, List<Piece> out) {
-        if (node instanceof Leaf l) return removeLeaf(l, a, b, out);
+    private Node removeRec(Node node, int h, long a, long b, List<Piece> out) {
+        if (h == 0) return removeLeaf((Leaf) node, a, b, out);
 
         Internal in = (Internal) node;
-        int n = in.childCount;
+        int n = in.count;
         Node[] kept = new Node[n + 1];
         int m = 0;
         long cum = 0;
         for (int c = 0; c < n; c++) {
-            Node child = in.children[c];
-            long s = cum, e = cum + in.len[c];
+            Node child = in.child(c);
+            long s = cum, e = cum + in.bytes[c];
             cum = e;
             if (e <= a || s >= b) { kept[m++] = child; continue; }
-            if (a <= s && e <= b) { collect(child, out); continue; }              // fully covered
-            Node sib = removeRec(child, Math.max(a, s) - s, Math.min(b, e) - s, out);
-            if (child.childCount > 0) kept[m++] = child;
+            if (a <= s && e <= b) { collect(child, h - 1, out); continue; }          // fully covered
+            Node sib = removeRec(child, h - 1, Math.max(a, s) - s, Math.min(b, e) - s, out);
+            if (child.count > 0) kept[m++] = child;
             if (sib != null) kept[m++] = sib;
         }
-        Arrays.fill(in.children, 0, n, null);
-        for (int i = 0; i < m; i++) {
-            in.children[i] = kept[i];
-            in.len[i] = kept[i].sumLen();
-            in.lf[i] = kept[i].sumLf();
-        }
-        in.childCount = m;
-        return m > cap ? splitInternal(in) : null;
+        Arrays.fill(in.child, 0, n, null);
+        for (int i = 0; i < m; i++) in.setChild(i, kept[i]);
+        in.count = m;
+        return m > cap ? in.splitHalf() : null;
     }
 
     private Node removeLeaf(Leaf l, long a, long b, List<Piece> out) {
-        int n = l.childCount;
+        int n = l.count;
         Piece[] kept = new Piece[n + 1];
         int m = 0;
         long cum = 0;
         for (int k = 0; k < n; k++) {
-            long s = cum, e = cum + l.len[k];
+            long s = cum, e = cum + l.bytes[k];
             cum = e;
-            Piece p = pieceAt(l, k);
+            Piece p = l.piece(k);
             if (e <= a || s >= b) { kept[m++] = p; continue; }
-            long x = Math.max(a, s) - s, y = Math.min(b, e) - s;                  // cut [x, y) of this piece
-            Piece[] parts = cut(p, x, y);                                         // {left, removed, right}
+            long x = Math.max(a, s) - s, y = Math.min(b, e) - s;                      // cut [x, y) of this piece
+            Piece[] parts = cut(p, x, y);                                             // {left, removed, right}
             if (parts[0] != null) kept[m++] = parts[0];
             out.add(parts[1]);
             if (parts[2] != null) kept[m++] = parts[2];
         }
-        for (int i = 0; i < m; i++) put(l, i, kept[i]);
-        l.childCount = m;
-        return m > cap ? splitLeaf(l) : null;
+        for (int i = 0; i < m; i++) l.setPiece(i, kept[i]);
+        l.count = m;
+        return m > cap ? l.splitHalf() : null;
     }
 
-    private static void collect(Node node, List<Piece> out) {
-        if (node instanceof Internal in) {
-            for (int c = 0; c < in.childCount; c++) collect(in.children[c], out);
+    private static void collect(Node node, int h, List<Piece> out) {
+        if (h > 0) {
+            Internal in = (Internal) node;
+            for (int c = 0; c < in.count; c++) collect(in.child(c), h - 1, out);
         } else {
             Leaf l = (Leaf) node;
-            for (int j = 0; j < l.childCount; j++) out.add(pieceAt(l, j));
+            for (int j = 0; j < l.count; j++) out.add(l.piece(j));
         }
     }
 
-    // ---- Node plumbing --------------------------------------------------------------------------
+    // ---- Helpers --------------------------------------------------------------------------------
 
     private Store store(boolean added) { return added ? add : original; }
 
-    private static Piece pieceAt(Leaf l, int i) {
-        return new Piece(l.added[i] ? Source.ADDED : Source.ORIGINAL, l.start[i], l.len[i], l.lf[i], l.lfBefore[i]);
-    }
-
-    private static void put(Leaf l, int i, Piece p) {
-        l.added[i] = p.source() == Source.ADDED;
-        l.start[i] = p.start();
-        l.len[i] = p.length();
-        l.lf[i] = p.lfCount();
-        l.lfBefore[i] = p.lfBefore();
-    }
-
     private static void leafInsert(Leaf l, int i, Piece p) {
-        int tail = l.childCount - i;
-        if (tail > 0) {
-            System.arraycopy(l.len, i, l.len, i + 1, tail);
-            System.arraycopy(l.lf, i, l.lf, i + 1, tail);
-            System.arraycopy(l.start, i, l.start, i + 1, tail);
-            System.arraycopy(l.lfBefore, i, l.lfBefore, i + 1, tail);
-            System.arraycopy(l.added, i, l.added, i + 1, tail);
-        }
-        put(l, i, p);
-        l.childCount++;
+        l.insertSlot(i);
+        l.setPiece(i, p);
     }
 
-    /** Cuts entry k at local offset x into two entries (leaf grows by one). */
+    /** Cuts entry k at local offset x into two entries (the leaf grows by one). */
     private void splitEntry(Leaf l, int k, long x) {
-        Piece[] two = cut(pieceAt(l, k), x, x + 0);     // zero-width "removed" part is ignored below
-        Piece left = two[0], right = two[2];
-        put(l, k, left);
-        leafInsert(l, k + 1, right);
+        Piece[] parts = cut(l.piece(k), x, x);          // zero-width middle: only left and right matter
+        l.setPiece(k, parts[0]);
+        leafInsert(l, k + 1, parts[2]);
     }
 
     /**
@@ -489,87 +581,52 @@ public final class PieceTree {
         return new Piece[] {left, mid, right};
     }
 
-    private void refresh(Internal in, int c) {
-        in.len[c] = in.children[c].sumLen();
-        in.lf[c] = in.children[c].sumLf();
-    }
-
-    private void insertChild(Internal in, int i, Node child) {
-        int tail = in.childCount - i;
-        if (tail > 0) {
-            System.arraycopy(in.children, i, in.children, i + 1, tail);
-            System.arraycopy(in.len, i, in.len, i + 1, tail);
-            System.arraycopy(in.lf, i, in.lf, i + 1, tail);
-        }
-        in.children[i] = child;
-        in.childCount++;
-        refresh(in, i);
-    }
-
-    private Leaf splitLeaf(Leaf l) {
-        int keep = (l.childCount + 1) >>> 1, mv = l.childCount - keep;
-        Leaf r = new Leaf(slots);
-        System.arraycopy(l.len, keep, r.len, 0, mv);
-        System.arraycopy(l.lf, keep, r.lf, 0, mv);
-        System.arraycopy(l.start, keep, r.start, 0, mv);
-        System.arraycopy(l.lfBefore, keep, r.lfBefore, 0, mv);
-        System.arraycopy(l.added, keep, r.added, 0, mv);
-        r.childCount = mv;
-        l.childCount = keep;
-        return r;
-    }
-
-    private Internal splitInternal(Internal in) {
-        int keep = (in.childCount + 1) >>> 1, mv = in.childCount - keep;
-        Internal r = new Internal(slots);
-        System.arraycopy(in.children, keep, r.children, 0, mv);
-        System.arraycopy(in.len, keep, r.len, 0, mv);
-        System.arraycopy(in.lf, keep, r.lf, 0, mv);
-        Arrays.fill(in.children, keep, in.childCount, null);
-        r.childCount = mv;
-        in.childCount = keep;
-        return r;
-    }
-
     // ---- Compaction -----------------------------------------------------------------------------
 
-    private void stats(Node node, long[] st) {          // st[0] = leaves, st[1] = pieces
-        if (node instanceof Internal in) {
-            for (int c = 0; c < in.childCount; c++) stats(in.children[c], st);
+    private void stats(Node node, int h, long[] st) {          // st[0] = leaves, st[1] = pieces
+        if (h > 0) {
+            Internal in = (Internal) node;
+            for (int c = 0; c < in.count; c++) stats(in.child(c), h - 1, st);
         } else {
             st[0]++;
-            st[1] += node.childCount;
+            st[1] += node.count;
         }
     }
 
     /** Deletions leave sparse nodes behind; when leaves are mostly empty, repack everything in O(P). */
     private void compactIfSparse() {
         long[] st = new long[2];
-        stats(root, st);
+        stats(root, height, st);
         if (st[0] > 1 && st[1] < st[0] * (cap / 4)) rebuild();
     }
 
     private void rebuild() {
         List<Piece> all = new ArrayList<>();
-        collect(root, all);
+        collect(root, height, all);
         int fill = Math.max(2, cap * 3 / 4);            // leave room so typing does not split at once
         List<Node> level = new ArrayList<>();
         for (int i = 0; i < all.size(); i += fill) {
             Leaf l = new Leaf(slots);
-            for (int j = i; j < Math.min(all.size(), i + fill); j++) leafInsert(l, l.childCount, all.get(j));
+            for (int j = i; j < Math.min(all.size(), i + fill); j++) leafInsert(l, l.count, all.get(j));
             level.add(l);
         }
         if (level.isEmpty()) level.add(new Leaf(slots));
+        int h = 0;
         while (level.size() > 1) {
             List<Node> up = new ArrayList<>();
             for (int i = 0; i < level.size(); i += fill) {
                 Internal in = new Internal(slots);
-                for (int j = i; j < Math.min(level.size(), i + fill); j++) insertChild(in, in.childCount, level.get(j));
+                for (int j = i; j < Math.min(level.size(), i + fill); j++) {
+                    in.insertSlot(in.count);
+                    in.setChild(in.count - 1, level.get(j));
+                }
                 up.add(in);
             }
             level = up;
+            h++;
         }
         root = level.get(0);
+        height = h;
     }
 
     // ---- Test hooks -----------------------------------------------------------------------------
@@ -577,27 +634,26 @@ public final class PieceTree {
     /** The pieces in document order. */
     List<Piece> pieces() {
         List<Piece> out = new ArrayList<>();
-        collect(root, out);
+        collect(root, height, out);
         return Collections.unmodifiableList(out);
     }
 
-    /** Structural check: fanout, cached aggregates, uniform leaf depth. Returns null if healthy. */
-    String checkInvariants() { return check(root, 0, new int[] {-1}, true); }
+    /** Structural check: fanout, cached weights, uniform leaf depth. Returns null if healthy. */
+    String checkInvariants() { return check(root, height, true); }
 
-    private String check(Node n, int depth, int[] leafDepth, boolean isRoot) {
-        if (n.childCount > cap) return "overfull node: " + n.childCount;
-        if (!isRoot && n.childCount == 0) return "empty non-root node";
-        if (n instanceof Leaf l) {
-            if (leafDepth[0] < 0) leafDepth[0] = depth;
-            else if (leafDepth[0] != depth) return "leaves at different depths";
-            for (int i = 0; i < l.childCount; i++) if (l.len[i] <= 0) return "empty piece";
+    private String check(Node n, int h, boolean isRoot) {
+        if (n.count > cap) return "overfull node: " + n.count;
+        if (!isRoot && n.count == 0) return "empty non-root node";
+        if (h == 0) {
+            if (!(n instanceof Leaf l)) return "expected a leaf at height 0";
+            for (int i = 0; i < l.count; i++) if (l.bytes[i] <= 0) return "empty piece";
             return null;
         }
-        Internal in = (Internal) n;
-        for (int c = 0; c < in.childCount; c++) {
-            Node child = in.children[c];
-            if (in.len[c] != child.sumLen() || in.lf[c] != child.sumLf()) return "stale aggregate at child " + c;
-            String e = check(child, depth + 1, leafDepth, false);
+        if (!(n instanceof Internal in)) return "expected an internal node at height " + h;
+        for (int c = 0; c < in.count; c++) {
+            Node child = in.child(c);
+            if (in.bytes[c] != child.sumBytes() || in.lfs[c] != child.sumLfs()) return "stale weight at child " + c;
+            String e = check(child, h - 1, false);
             if (e != null) return e;
         }
         return null;
