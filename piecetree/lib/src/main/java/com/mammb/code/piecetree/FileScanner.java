@@ -93,7 +93,9 @@ public final class FileScanner {
             return t;
         });
         CompletableFuture<?>[] workers = new CompletableFuture<?>[threads];
-        for (int i = 0; i < threads; i++) workers[i] = CompletableFuture.runAsync(this::work, pool);
+        for (int i = 0; i < threads; i++) {
+            workers[i] = CompletableFuture.runAsync(this::work, pool);
+        }
         return CompletableFuture.allOf(workers)
                 .whenComplete((v, e) -> pool.shutdown())
                 .thenApply(v -> finalIndex);
@@ -107,7 +109,9 @@ public final class FileScanner {
             ChunkIndex ci = indexChunk(s, e);
             ProbeStats ps = probe.scan(s, e);
             Runnable notification = complete(c, new ChunkResult(ci, ps));
-            if (notification != null) notification.run();       // outside the lock
+            if (notification != null) {
+                notification.run(); // outside the lock
+            }
         }
     }
 
@@ -126,7 +130,9 @@ public final class FileScanner {
         bounds.set(c, v);
         // The same line start also serves every later chunk whose nominal start lies before it,
         // so one huge line is scanned once instead of once per chunk.
-        for (int d = c + 1; d < n && (q < 0 || d * chunk - unit <= q); d++) bounds.set(d, v);
+        for (int d = c + 1; d < n && (q < 0 || d * chunk - unit <= q); d++) {
+            bounds.set(d, v);
+        }
         return v;
     }
 
@@ -169,7 +175,9 @@ public final class FileScanner {
                 : bomDecided ? CharsetGuess.Phase.BOM : CharsetGuess.Phase.PROVISIONAL;
         CharsetGuess guess = judge.judge(candidates, aliveSnapshot(), merged, phase);
         ChunkIndex[] prefix = new ChunkIndex[ready];
-        for (int i = 0; i < ready; i++) prefix[i] = results[i].index();
+        for (int i = 0; i < ready; i++) {
+            prefix[i] = results[i].index();
+        }
         LineIndex idx = new LineIndex(seg, lb, prefix, done);
         if (done) {
             finalIndex = idx;
@@ -179,11 +187,13 @@ public final class FileScanner {
         return () -> listener.onProgress(guess, idx, fraction);
     }
 
-    /** Stop feeding candidates that are clearly wrong (cost optimisation only; the judge decides). */
+    /** Stop feeding candidates that are clearly wrong (cost optimization only; the judge decides). */
     private void prune() {
         if (merged.fedBytes < 64 * 1024) return;
         int live = 0;
-        for (int k = 0; k < candidates.size(); k++) live += alive.get(k);
+        for (int k = 0; k < candidates.size(); k++) {
+            live += alive.get(k);
+        }
         for (int k = 0; k < candidates.size() && live > 1; k++) {
             if (alive.get(k) != 0 && merged.misses[k] > merged.fedBytes * 0.05) {
                 alive.set(k, 0);
@@ -194,7 +204,9 @@ public final class FileScanner {
 
     private boolean[] aliveSnapshot() {
         boolean[] a = new boolean[candidates.size()];
-        for (int k = 0; k < a.length; k++) a[k] = alive.get(k) != 0;
+        for (int k = 0; k < a.length; k++) {
+            a[k] = alive.get(k) != 0;
+        }
         return a;
     }
 }

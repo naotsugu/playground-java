@@ -17,7 +17,7 @@ public final class DefaultCharsetJudge implements CharsetJudge {
 
     @Override
     public CharsetGuess judge(List<Charset> cands, boolean[] alive, ProbeStats s, CharsetGuess.Phase phase) {
-        if (s.fedBytes == 0) {                           // pure ASCII so far
+        if (s.fedBytes == 0) { // pure ASCII so far
             return new CharsetGuess(cands.getFirst(), 1.0, phase, CharsetGuess.InvalidReport.NONE);
         }
         int best = -1;
@@ -25,15 +25,22 @@ public final class DefaultCharsetJudge implements CharsetJudge {
         for (int k = 0; k < cands.size(); k++) {
             if (!alive[k]) continue;
             double cost = (s.misses[k] * W_MISS + s.weird[k] * W_WEIRD) / s.fedBytes;
-            if (cost < bestCost) { second = bestCost; bestCost = cost; best = k; }
-            else if (cost < second) second = cost;
+            if (cost < bestCost) {
+                second = bestCost;
+                bestCost = cost;
+                best = k;
+            } else if (cost < second) {
+                second = cost;
+            }
         }
         if (best < 0) best = 0;
         double confidence = second == Double.MAX_VALUE ? 1.0
-                : (bestCost == 0 && second == 0) ? 0.5
-                : 1.0 - bestCost / second;
+            : (bestCost == 0 && second == 0) ? 0.5
+            : 1.0 - bestCost / second;
         var invalid = new CharsetGuess.InvalidReport(
-                s.misses[best], Arrays.copyOf(s.missOffsets[best], s.missOffsetCount[best]));
+            s.misses[best],
+            Arrays.copyOf(s.missOffsets[best], s.missOffsetCount[best]));
         return new CharsetGuess(cands.get(best), confidence, phase, invalid);
     }
+
 }

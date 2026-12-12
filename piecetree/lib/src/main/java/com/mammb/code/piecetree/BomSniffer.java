@@ -6,7 +6,9 @@ import java.nio.charset.StandardCharsets;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 
-/** Decides the line-break scheme (and, when possible, the charset) from the head of the file. */
+/**
+ * Decides the line-break scheme (and, when possible, the charset) from the head of the file.
+ */
 public final class BomSniffer {
 
     private BomSniffer() { }
@@ -39,7 +41,9 @@ public final class BomSniffer {
         if (len < 8) return null;
         int even = 0, odd = 0;
         for (int i = 0; i < len; i++) {
-            if (seg.get(JAVA_BYTE, i) == 0) { if ((i & 1) == 0) even++; else odd++; }
+            if (seg.get(JAVA_BYTE, i) == 0) {
+                if ((i & 1) == 0) even++; else odd++;
+            }
         }
         int pairs = len / 2;
         if (odd > pairs * 0.30 && even < pairs * 0.02)

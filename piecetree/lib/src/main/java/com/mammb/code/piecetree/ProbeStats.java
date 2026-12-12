@@ -28,7 +28,9 @@ public final class ProbeStats {
 
     void miss(int k, long fileOffset) {
         misses[k]++;
-        if (missOffsetCount[k] < MAX_OFFSETS) missOffsets[k][missOffsetCount[k]++] = fileOffset;
+        if (missOffsetCount[k] < MAX_OFFSETS) {
+            missOffsets[k][missOffsetCount[k]++] = fileOffset;
+        }
     }
 
     void account(int k, CharBuffer decoded) {

@@ -4,7 +4,9 @@ import java.lang.foreign.MemorySegment;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 
-/** Immutable byte storage with a line-feed numbering that is global to the store. */
+/**
+ * Immutable byte storage with a line-feed numbering that is global to the store.
+ */
 interface Store {
 
     /** Number of LF code units strictly before {@code offset}. */

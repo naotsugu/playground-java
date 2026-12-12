@@ -56,12 +56,16 @@ final class IndexingWriter implements PieceTree.SegmentSink {
     public void accept(MemorySegment bytes) throws IOException {
         long size = bytes.byteSize();
         for (long off = 0; off < size; ) {
-            if (cancelled.getAsBoolean()) throw new CancellationException("save cancelled");
+            if (cancelled.getAsBoolean()) {
+                throw new CancellationException("save cancelled");
+            }
             long n = Math.min(SLICE, size - off);
             MemorySegment slice = bytes.asSlice(off, n);
             index(slice, n);
             ByteBuffer bb = slice.asByteBuffer();
-            while (bb.hasRemaining()) out.write(bb);
+            while (bb.hasRemaining()) {
+                out.write(bb);
+            }
             written += n;
             off += n;
             progress.accept(written);
@@ -70,22 +74,32 @@ final class IndexingWriter implements PieceTree.SegmentSink {
 
     /** Registers the line starts inside one slice, which is about to be written at offset {@code written}. */
     private void index(MemorySegment slice, long n) {
-        if (pendingLineStart >= 0) { register(pendingLineStart); pendingLineStart = -1; }
+        if (pendingLineStart >= 0) {
+            register(pendingLineStart);
+            pendingLineStart = -1;
+        }
         long p = 0;
         while (true) {
             long q = lb.nextLf(slice, p, n);
             if (q < 0) break;
             long next = q + unit;
-            if (next < n) register(written + next);
-            else pendingLineStart = written + next;     // the next byte (if any) starts a line
+            if (next < n) {
+                register(written + next);
+            } else {
+                pendingLineStart = written + next;     // the next byte (if any) starts a line
+            }
             p = next;
         }
     }
 
     private void register(long lineStart) {
-        if (lineStart > chunkStart && lineStart - chunkStart >= chunkBytes) closeChunk(lineStart);
+        if (lineStart > chunkStart && lineStart - chunkStart >= chunkBytes) {
+            closeChunk(lineStart);
+        }
         if (chunkLines % LineIndex.STRIDE == 0) {
-            if (cpn == cp.length) cp = Arrays.copyOf(cp, cpn * 2);
+            if (cpn == cp.length) {
+                cp = Arrays.copyOf(cp, cpn * 2);
+            }
             cp[cpn++] = lineStart;
         }
         chunkLines++;

@@ -57,9 +57,12 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
 
     public static List<Charset> defaultCandidates() {
         List<Charset> l = new ArrayList<>();
-        l.add(StandardCharsets.UTF_8);                       // index 0: default for pure ASCII
-        for (String name : new String[] {"windows-31j", "EUC-JP", "GB18030", "Big5", "EUC-KR", "windows-1252"})
-            if (Charset.isSupported(name)) l.add(Charset.forName(name));
+        l.add(StandardCharsets.UTF_8); // index 0: default for pure ASCII
+        for (String name : new String[] {"windows-31j", "EUC-JP", "GB18030", "Big5", "EUC-KR", "windows-1252"}) {
+            if (Charset.isSupported(name)) {
+                l.add(Charset.forName(name));
+            }
+        }
         return l;
     }
 
@@ -67,12 +70,14 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         return open(path, view, defaultCandidates(), new DefaultCharsetJudge(), FileScanner.DEFAULT_CHUNK);
     }
 
-    public static DocumentSource open(Path path, ViewListener view, List<Charset> defaults,
-                                      CharsetJudge judge, long chunkSize) throws IOException {
+    public static DocumentSource open(
+            Path path, ViewListener view, List<Charset> defaults,
+            CharsetJudge judge, long chunkSize) throws IOException {
+
         Arena arena = Arena.ofShared();
         MemorySegment seg = map(path, arena);
 
-        // 1. Line-break scheme (and charset, if certain) from the head of the file.
+        // Line-break scheme (and charset, if certain) from the head of the file.
         BomSniffer.Result head = BomSniffer.sniffBom(seg);
         if (head == null) head = BomSniffer.sniffUtf16WithoutBom(seg);
         LineBreaks lb = head != null ? head.lineBreaks() : LineBreaks.BYTE;
@@ -80,7 +85,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         boolean bomDecided = head != null && head.byteOrderMark();
         int bomLength = head != null ? head.bomLength() : 0;
 
-        // 2. Quick synchronous probe of the first ~1 MiB so the first screen already uses a sane charset.
+        // Quick synchronous probe of the first ~1 MiB so the first screen already uses a sane charset.
         long probeEnd = seg.byteSize();
         if (probeEnd > (1 << 20)) {
             long q = lb.nextLf(seg, (1 << 20) - lb.unit(), probeEnd);
@@ -88,12 +93,15 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         }
         AtomicIntegerArray alive = new AtomicIntegerArray(candidates.size());
         boolean[] aliveFlags = new boolean[candidates.size()];
-        for (int k = 0; k < alive.length(); k++) { alive.set(k, 1); aliveFlags[k] = true; }
+        for (int k = 0; k < alive.length(); k++) {
+            alive.set(k, 1);
+            aliveFlags[k] = true;
+        }
         ProbeStats headStats = new ChunkProbe(seg, lb, candidates, alive).scan(0, probeEnd);
         CharsetGuess initial = judge.judge(candidates, aliveFlags, headStats,
             bomDecided ? CharsetGuess.Phase.BOM : CharsetGuess.Phase.PROVISIONAL);
 
-        // 3. Background pass: index + charset statistics for the whole file.
+        // Background pass: index + charset statistics for the whole file.
         DocumentSource doc = new DocumentSource(arena, seg, lb, bomLength, path, initial, view);
         doc.scanner = new FileScanner(seg, lb, candidates, judge, bomDecided, doc, chunkSize);
         doc.scanFuture = doc.scanner.start();
@@ -111,7 +119,8 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
      * by {@link Saver}), so no scan is needed and the document is loaded immediately.
      */
     static DocumentSource adopt(Path path, CharsetGuess guess, LineBreaks lb,
-                                LineIndex.ChunkIndex[] chunks, ViewListener view) throws IOException {
+            LineIndex.ChunkIndex[] chunks, ViewListener view) throws IOException {
+
         Arena arena = Arena.ofShared();
         MemorySegment seg;
         try {
@@ -193,7 +202,9 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         long limit = Math.max(0, p - maxBack);
         limit -= limit % u;
         for (; p > limit; p -= u) {
-            if (lb.nextLf(seg, p - u, p) >= 0) return p;
+            if (lb.nextLf(seg, p - u, p) >= 0) {
+                return p;
+            }
         }
         return limit == 0 ? 0 : -1;
     }
@@ -202,7 +213,11 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
     public void close() {
         if (scanner != null) scanner.cancel();
         if (scanFuture != null) {
-            try { scanFuture.join(); } catch (RuntimeException ignored) { /* cancelled or failed */ }
+            try {
+                scanFuture.join();
+            } catch (RuntimeException ignored) {
+                // canceled or failed
+            }
         }
         arena.close();
     }

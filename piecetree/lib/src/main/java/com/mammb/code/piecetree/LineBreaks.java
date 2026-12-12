@@ -58,7 +58,11 @@ public sealed interface LineBreaks permits LineBreaks.ByteLf, LineBreaks.Utf16Lf
 
         @Override public long nextLf(MemorySegment s, long from, long to) {
             var layout = bigEndian ? BE : LE;
-            for (long i = from; i + 2 <= to; i += 2) if (s.get(layout, i) == 0x000A) return i;
+            for (long i = from; i + 2 <= to; i += 2) {
+                if (s.get(layout, i) == 0x000A) {
+                    return i;
+                }
+            }
             return -1;
         }
     }

@@ -12,7 +12,7 @@ public interface CharsetJudge {
 
     /**
      * @param candidates the candidate list, in priority order (index 0 is the default for pure ASCII)
-     * @param alive      candidates still being fed (a candidate with hopeless miss rate is pruned)
+     * @param alive candidates still being fed (a candidate with hopeless miss rate is pruned)
      */
     CharsetGuess judge(List<Charset> candidates, boolean[] alive, ProbeStats merged, CharsetGuess.Phase phase);
 }

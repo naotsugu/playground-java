@@ -174,7 +174,7 @@ public final class PieceTree {
     private final DocumentSource doc;
     private final int unit;
     private final Store original;
-    private final AddBuffer add;
+    private final AppendBuffer add;
     private final int cap;
     private final int slots;
     private final ArrayDeque<Edit> undoStack = new ArrayDeque<>();
@@ -195,7 +195,7 @@ public final class PieceTree {
         this.unit = doc.lineBreaks().unit();
         Store.Original orig = new Store.Original(doc.segment(), doc.index());
         this.original = orig;
-        this.add = new AddBuffer(doc.lineBreaks(), addChunkSize, addStride);
+        this.add = new AppendBuffer(doc.lineBreaks(), addChunkSize, addStride);
         this.cap = fanout;
         this.slots = fanout + 2;
         Leaf first = new Leaf(slots);

@@ -87,7 +87,9 @@ public final class Saver {
      * @throws java.util.concurrent.CancellationException if {@link Options#cancelled} returned true
      */
     public static Result save(DocumentSource oldDoc, PieceTree tree, Path target, Options o) throws IOException {
-        Path real = Files.exists(target) ? target.toRealPath() : target.toAbsolutePath().normalize();
+        Path real = Files.exists(target)
+            ? target.toRealPath()
+            : target.toAbsolutePath().normalize();
         Path tmp = createTempBeside(real);
         boolean tmpConsumed = false;                    // true once the temp file is the target or the recovery file
         try {
@@ -100,9 +102,14 @@ public final class Saver {
             }
             copyPermissions(real, tmp);
 
-            boolean sameFile = oldDoc.path() != null && Files.exists(real) && Files.isSameFile(oldDoc.path(), real);
+            boolean sameFile = oldDoc.path() != null
+                && Files.exists(real)
+                && Files.isSameFile(oldDoc.path(), real);
             boolean closed = false;
-            if (o.closeBeforeReplace && sameFile) { oldDoc.close(); closed = true; }
+            if (o.closeBeforeReplace && sameFile) {
+                oldDoc.close();
+                closed = true;
+            }
 
             try {
                 o.mover.move(tmp, real);
@@ -120,7 +127,9 @@ public final class Saver {
             tmpConsumed = true;
 
             Result result = reopen(real, oldDoc, chunks, o);
-            if (!closed) oldDoc.close();
+            if (!closed) {
+                oldDoc.close();
+            }
             return result;
         } finally {
             if (!tmpConsumed) Files.deleteIfExists(tmp);

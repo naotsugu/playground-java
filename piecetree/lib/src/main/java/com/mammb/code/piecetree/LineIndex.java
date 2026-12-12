@@ -33,11 +33,13 @@ public final class LineIndex {
         this.chunks = chunks;
         this.complete = complete;
         this.firstLine = new long[chunks.length + 1];
-        for (int i = 0; i < chunks.length; i++) firstLine[i + 1] = firstLine[i] + chunks[i].lineCount();
+        for (int i = 0; i < chunks.length; i++) {
+            firstLine[i + 1] = firstLine[i] + chunks[i].lineCount();
+        }
         long size = seg.byteSize();
         int u = lb.unit();
-        this.trailingEmptyLine = complete
-                && (size == 0 || (size % u == 0 && lb.nextLf(seg, size - u, size) >= 0));
+        this.trailingEmptyLine = complete &&
+            (size == 0 || (size % u == 0 && lb.nextLf(seg, size - u, size) >= 0));
     }
 
     public boolean isComplete() { return complete; }

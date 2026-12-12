@@ -15,7 +15,7 @@ import java.util.ArrayList;
  * </ul>
  * Not thread-safe; owned by one PieceTree.
  */
-final class AddBuffer implements Store {
+final class AppendBuffer implements Store {
 
     private static final class Chunk {
         final byte[] data;
@@ -42,7 +42,7 @@ final class AddBuffer implements Store {
     private final ArrayList<Chunk> chunks = new ArrayList<>();
     private long totalLf;
 
-    AddBuffer(LineBreaks lb, int chunkSize, int stride) {
+    AppendBuffer(LineBreaks lb, int chunkSize, int stride) {
         this.lb = lb;
         this.unit = lb.unit();
         this.chunkSize = chunkSize - chunkSize % unit;
@@ -51,7 +51,7 @@ final class AddBuffer implements Store {
 
     /** Appends bytes (length must be a multiple of the code-unit width) and returns the Piece for them. */
     Piece append(byte[] data) {
-        Chunk c = chunks.isEmpty() ? null : chunks.get(chunks.size() - 1);
+        Chunk c = chunks.isEmpty() ? null : chunks.getLast();
         if (c == null || c.data.length - c.used < data.length) {
             long start = c == null ? 0 : c.start + c.data.length;
             c = new Chunk(Math.max(chunkSize, data.length), start, totalLf);
@@ -69,7 +69,9 @@ final class AddBuffer implements Store {
             c.lfLocal++;
             totalLf++;
             if (c.lfLocal % stride == 0) {
-                if (c.cpn == c.cp.length) c.cp = java.util.Arrays.copyOf(c.cp, c.cpn * 2);
+                if (c.cpn == c.cp.length) {
+                    c.cp = java.util.Arrays.copyOf(c.cp, c.cpn * 2);
+                }
                 c.cp[c.cpn++] = q + unit;
             }
             p = q + unit;
@@ -78,13 +80,19 @@ final class AddBuffer implements Store {
     }
 
     /** True if both offsets live in the same chunk (adjacent pieces may only be merged then). */
-    boolean sameChunk(long a, long b) { return chunkOf(a) == chunkOf(b); }
+    boolean sameChunk(long a, long b) {
+        return chunkOf(a) == chunkOf(b);
+    }
 
     private Chunk chunkOf(long offset) {
         int lo = 0, hi = chunks.size() - 1;
         while (lo < hi) {
             int mid = (lo + hi + 1) >>> 1;
-            if (chunks.get(mid).start <= offset) lo = mid; else hi = mid - 1;
+            if (chunks.get(mid).start <= offset) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
         }
         return chunks.get(lo);
     }
@@ -96,7 +104,11 @@ final class AddBuffer implements Store {
         int lo = 0, hi = c.cpn;                         // lo = number of checkpoints <= pos
         while (lo < hi) {
             int mid = (lo + hi) >>> 1;
-            if (c.cp[mid] <= pos) lo = mid + 1; else hi = mid;
+            if (c.cp[mid] <= pos) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
         }
         long p = lo == 0 ? 0 : c.cp[lo - 1];
         long n = (long) lo * stride;
@@ -114,14 +126,26 @@ final class AddBuffer implements Store {
         int lo = 0, hi = chunks.size() - 1;             // last chunk with lfAtStart < n
         while (lo < hi) {
             int mid = (lo + hi + 1) >>> 1;
-            if (chunks.get(mid).lfAtStart < n) lo = mid; else hi = mid - 1;
+            if (chunks.get(mid).lfAtStart < n) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
         }
         Chunk c = chunks.get(lo);
         long local = n - c.lfAtStart;
         long j = local / stride;
         long p = j == 0 ? 0 : c.cp[(int) (j - 1)];
-        for (long r = local - j * stride; r > 0; r--) p = lb.nextLf(c.seg, p, c.used) + unit;
+        for (long r = local - j * stride; r > 0; r--) {
+            p = lb.nextLf(c.seg, p, c.used) + unit;
+        }
         return c.start + p;
+    }
+
+    @Override
+    public MemorySegment view(long offset, long len) {
+        Chunk c = chunkOf(offset);
+        return c.seg.asSlice(offset - c.start, len);
     }
 
     @Override

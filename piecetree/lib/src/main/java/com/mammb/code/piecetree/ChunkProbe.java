@@ -70,7 +70,9 @@ final class ChunkProbe {
             long m = seg.get(LE_LONG, i) & HIGH_BITS;
             if (m != 0) return i + (Long.numberOfTrailingZeros(m) >>> 3);
         }
-        for (; i < to; i++) if (seg.get(JAVA_BYTE, i) < 0) return i;
+        for (; i < to; i++) {
+            if (seg.get(JAVA_BYTE, i) < 0) return i;
+        }
         return -1;
     }
 
@@ -92,7 +94,7 @@ final class ChunkProbe {
         while (p < to) {
             int n = (int) Math.min(buf.length - carry, to - p);
             MemorySegment.copy(seg, JAVA_BYTE, p, buf, carry, n);
-            long base = p - carry;                  // file offset of buf[0]
+            long base = p - carry; // file offset of buf[0]
             p += n;
             in.limit(carry + n).position(0);
             drain(d, in, out, p >= to, st, k, base);
@@ -101,8 +103,8 @@ final class ChunkProbe {
         }
     }
 
-    private void drain(CharsetDecoder d, ByteBuffer in, CharBuffer out, boolean endOfInput,
-                       ProbeStats st, int k, long base) {
+    private void drain(CharsetDecoder d, ByteBuffer in, CharBuffer out,
+            boolean endOfInput, ProbeStats st, int k, long base) {
         while (true) {
             out.clear();
             CoderResult r = d.decode(in, out, endOfInput);
