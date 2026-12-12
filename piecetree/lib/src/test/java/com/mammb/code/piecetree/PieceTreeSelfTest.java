@@ -25,11 +25,14 @@ public final class PieceTreeSelfTest {
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("piece-selftest");
         Charset sjis = Charset.forName("windows-31j");
-        for (long seed = 1; seed <= 6; seed++) {
-            randomized(dir, StandardCharsets.UTF_8, false, seed);
-            randomized(dir, StandardCharsets.UTF_16LE, true, seed);
-            randomized(dir, sjis, false, seed);
+        for (int fanout : new int[] {4, 8, 32}) {                       // tiny fanouts force deep trees and many splits
+            for (long seed = 1; seed <= 4; seed++) {
+                randomized(dir, StandardCharsets.UTF_8, false, seed, fanout);
+                randomized(dir, StandardCharsets.UTF_16LE, true, seed, fanout);
+                randomized(dir, sjis, false, seed, fanout);
+            }
         }
+        bigStructure(dir);
         coalescing(dir);
         textApi(dir, sjis);
         System.out.println(failures == 0 ? "ALL OK" : "FAILURES: " + failures);
@@ -41,7 +44,7 @@ public final class PieceTreeSelfTest {
     static DocumentSource load(Path file) throws Exception {
         CountDownLatch done = new CountDownLatch(1);
         DocumentSource doc = DocumentSource.open(file, (d, loaded) -> { if (loaded) done.countDown(); },
-                DocumentSource.defaultCandidates(), new DefaultCharsetJudge(), 4096);
+            DocumentSource.defaultCandidates(), new DefaultCharsetJudge(), 4096);
         if (!done.await(60, TimeUnit.SECONDS)) throw new IllegalStateException("load timeout");
         return doc;
     }
@@ -53,7 +56,7 @@ public final class PieceTreeSelfTest {
         return o.toByteArray();
     }
 
-    static void randomized(Path dir, Charset cs, boolean utf16Bom, long seed) throws Exception {
+    static void randomized(Path dir, Charset cs, boolean utf16Bom, long seed, int fanout) throws Exception {
         Random r = new Random(seed);
         int unit = cs == StandardCharsets.UTF_16LE ? 2 : 1;
         Path file = dir.resolve("rand-" + cs.name() + "-" + seed + ".txt");
@@ -62,31 +65,48 @@ public final class PieceTreeSelfTest {
 
         try (DocumentSource doc = load(file)) {
             // Tiny add-buffer chunks and stride so that chunk spilling and checkpoints are exercised.
-            PieceTree tree = new PieceTree(doc, 200, 4);
+            PieceTree tree = new PieceTree(doc, 200, 4, fanout);
             ArrayDeque<byte[]> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
-            String tag = cs.name() + " seed=" + seed;
+            String tag = cs.name() + " seed=" + seed + " N=" + fanout;
             verify(tag + " initial", tree, ref, unit, r, true);
 
+            long caret = -1;                               // end of the last inserted text, for typing steps
             for (int step = 0; step < 700; step++) {
                 int op = r.nextInt(100);
-                if (op < 45) {
+                if (op < 25 && caret >= 0 && caret <= ref.length) {
+                    // Typing: continue right after the previous insert, often with line breaks, so the
+                    // piece that ends at the caret is extended in place (including its LF count).
+                    String typed = r.nextInt(3) == 0 ? "\n" : r.nextInt(3) == 0 ? "ab\ncd" : "x";
+                    byte[] ins = encode(typed, cs, false);
+                    boolean coalesce = r.nextBoolean();
+                    if (!coalesce) undo.push(ref);          // coalesced typing joins the previous undo step
+                    redo.clear();
+                    ref = splice(ref, (int) caret, 0, ins);
+                    tree.insert(caret, ins, coalesce);
+                    caret += ins.length;
+                } else if (op < 50) {
                     byte[] ins = encode(text(r, 1 + r.nextInt(r.nextInt(10) == 0 ? 300 : 6)), cs, false);
+                    if (ins.length == 0) continue;                 // the tree ignores empty inserts (no undo step)
                     long off = align(r.nextInt(ref.length + 1), unit);
                     undo.push(ref); redo.clear();
                     ref = splice(ref, (int) off, 0, ins);
                     tree.insert(off, ins, false);
-                } else if (op < 70 && ref.length > 0) {
+                    caret = off + ins.length;
+                } else if (op < 72 && ref.length > 0) {
                     long off = align(r.nextInt(ref.length), unit);
                     long len = align(Math.min(ref.length - off, 1 + r.nextInt(r.nextInt(8) == 0 ? 3000 : 40)), unit);
                     if (len == 0) continue;
+                    caret = -1;
                     undo.push(ref); redo.clear();
                     ref = splice(ref, (int) off, (int) len, new byte[0]);
                     tree.delete(off, len);
-                } else if (op < 87) {
+                } else if (op < 88) {
+                    caret = -1;
                     boolean had = !undo.isEmpty();
                     check(tag + " undo availability", tree.undo() == had);
                     if (had) { redo.push(ref); ref = undo.pop(); }
                 } else {
+                    caret = -1;
                     boolean had = !redo.isEmpty();
                     check(tag + " redo availability", tree.redo() == had);
                     if (had) { undo.push(ref); ref = redo.pop(); }
@@ -104,6 +124,8 @@ public final class PieceTreeSelfTest {
         List<Integer> lf = new ArrayList<>();
         for (int i = 0; i + unit <= ref.length; i += unit)
             if (ref[i] == 0x0A && (unit == 1 || ref[i + 1] == 0)) lf.add(i);
+        String inv = tree.checkInvariants();
+        if (inv != null) { fail(tag + " invariant: " + inv); return; }
         if (tree.length() != ref.length) { fail(tag + " length " + tree.length() + " vs " + ref.length); return; }
         if (tree.lineCount() != lf.size() + 1) { fail(tag + " lineCount " + tree.lineCount() + " vs " + (lf.size() + 1)); return; }
 
@@ -127,6 +149,40 @@ public final class PieceTreeSelfTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+
+
+    /** Many pieces: deep tree, then heavy deletion so that sparse-node compaction kicks in. */
+    static void bigStructure(Path dir) throws Exception {
+        Random r = new Random(7);
+        Path file = dir.resolve("big-structure.txt");
+        byte[] ref = encode(text(r, 800), StandardCharsets.UTF_8, false);
+        Files.write(file, ref);
+        try (DocumentSource doc = load(file)) {
+            PieceTree tree = new PieceTree(doc, 4096, 16, 8);
+            for (int i = 0; i < 20000; i++) {
+                byte[] ins = encode(text(r, 1 + r.nextInt(2)), StandardCharsets.UTF_8, false);
+                int off = r.nextInt(ref.length + 1);
+                ref = splice(ref, off, 0, ins);
+                tree.insert(off, ins, false);
+                if (i % 2500 == 0) verify("big insert " + i, tree, ref, 1, r, false);
+            }
+            int peak = tree.pieceCount();
+            check("big: many pieces " + peak, peak > 10000);
+            verify("big after inserts", tree, ref, 1, r, true);
+            for (int i = 0; i < 19000 && ref.length > 50; i++) {
+                int off = r.nextInt(ref.length - 20);
+                int len = 1 + r.nextInt(Math.min(2000, ref.length - off));
+                ref = splice(ref, off, len, new byte[0]);
+                tree.delete(off, len);
+                if (i % 3000 == 0) verify("big delete " + i, tree, ref, 1, r, false);
+            }
+            verify("big after deletes", tree, ref, 1, r, true);
+            int left = tree.pieceCount();
+            check("big: pieces after deletes " + left + " (peak " + peak + ")", left < peak);
+            while (tree.undo()) { }
+            check("big: undo everything", tree.length() == Files.size(file));
+        }
+    }
 
     static void coalescing(Path dir) throws Exception {
         Path file = dir.resolve("coalesce.txt");
