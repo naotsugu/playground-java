@@ -189,8 +189,10 @@ public final class PieceTree {
 
     /** Add-buffer chunk size, checkpoint stride and fanout are tunable mainly so tests can stress them. */
     PieceTree(DocumentSource doc, int addChunkSize, int addStride, int fanout) {
-        if (!doc.isLoaded()) throw new IllegalStateException("document is still loading");
-        if (fanout < 4) throw new IllegalArgumentException("fanout must be >= 4");
+        if (!doc.isLoaded())
+            throw new IllegalStateException("document is still loading");
+        if (fanout < 4)
+            throw new IllegalArgumentException("fanout must be >= 4");
         this.doc = doc;
         this.unit = doc.lineBreaks().unit();
         Store.Original orig = new Store.Original(doc.segment(), doc.index());
@@ -199,7 +201,8 @@ public final class PieceTree {
         this.cap = fanout;
         this.slots = fanout + 2;
         Leaf first = new Leaf(slots);
-        if (doc.size() > 0) leafInsert(first, 0, new Piece(Source.ORIGINAL, 0, doc.size(), orig.totalLf(), 0));
+        if (doc.size() > 0)
+            leafInsert(first, 0, new Piece(Source.ORIGINAL, 0, doc.size(), orig.totalLf(), 0));
         this.root = first;
     }
 
@@ -219,7 +222,11 @@ public final class PieceTree {
         Node node = root;
         for (int h = height; ; h--) {                   // one loop for both node kinds
             int c = 0;
-            while (k > node.lfs[c]) { k -= node.lfs[c]; base += node.bytes[c]; c++; }
+            while (k > node.lfs[c]) {
+                k -= node.lfs[c];
+                base += node.bytes[c];
+                c++;
+            }
             if (h == 0) {
                 Leaf l = (Leaf) node;
                 long after = store(l.added[c]).offsetAfterLf(l.lfBefore[c] + k);
@@ -237,7 +244,11 @@ public final class PieceTree {
         Node node = root;
         for (int h = height; ; h--) {
             int c = 0;
-            while (offset >= node.bytes[c]) { offset -= node.bytes[c]; lf += node.lfs[c]; c++; }
+            while (offset >= node.bytes[c]) {
+                offset -= node.bytes[c];
+                lf += node.lfs[c];
+                c++;
+            }
             if (h == 0) {
                 Leaf l = (Leaf) node;
                 return lf + store(l.added[c]).lfBefore(l.start[c] + offset) - l.lfBefore[c];
@@ -266,7 +277,7 @@ public final class PieceTree {
         long end = Math.min(b < 0 ? length() : b, a + maxBytes);
         end -= (end - a) % unit;
         String s = new String(read(a, (int) (end - a)), doc.charset());
-        return (a == 0 && !s.isEmpty() && s.charAt(0) == '\uFEFF') ? s.substring(1) : s;   // hide BOM
+        return (a == 0 && !s.isEmpty() && s.charAt(0) == '\uFEFF') ? s.substring(1) : s; // hide BOM
     }
 
     /** In-order walk of the leaves that touch [from, to); each leaf is a contiguous array scan. */
@@ -298,11 +309,15 @@ public final class PieceTree {
     private void stream(Node node, int h, SegmentSink sink) throws IOException {
         if (h > 0) {
             Internal in = (Internal) node;
-            for (int c = 0; c < in.count; c++) stream(in.child(c), h - 1, sink);
+            for (int c = 0; c < in.count; c++) {
+                stream(in.child(c), h - 1, sink);
+            }
             return;
         }
         Leaf l = (Leaf) node;
-        for (int j = 0; j < l.count; j++) sink.accept(store(l.added[j]).view(l.start[j], l.bytes[j]));
+        for (int j = 0; j < l.count; j++) {
+            sink.accept(store(l.added[j]).view(l.start[j], l.bytes[j]));
+        }
     }
 
     // ---- Editing (public) -----------------------------------------------------------------------
@@ -334,13 +349,19 @@ public final class PieceTree {
         if (coalesce && top != null && top.removed().isEmpty() && top.offset() + top.insertedLen() == offset) {
             undoStack.pollFirst();
             List<Piece> ins = new ArrayList<>(top.inserted());
-            Piece last = ins.get(ins.size() - 1);
-            if (canExtend(last, np)) ins.set(ins.size() - 1, extend(last, np)); else ins.add(np);
+            Piece last = ins.getLast();
+            if (canExtend(last, np)) {
+                ins.set(ins.size() - 1, extend(last, np));
+            } else {
+                ins.add(np);
+            }
             undoStack.addFirst(new Edit(top.offset(), List.of(), ins));
         } else {
             undoStack.addFirst(new Edit(offset, List.of(), List.of(np)));
         }
-        if (!tryExtend(offset, np)) insertPiece(offset, np);
+        if (!tryExtend(offset, np)) {
+            insertPiece(offset, np);
+        }
     }
 
     public void delete(long offset, long len) {
@@ -381,8 +402,13 @@ public final class PieceTree {
         List<Piece> removed = new ArrayList<>();
         if (removeLen > 0) removeRange(offset, offset + removeLen, removed);
         long at = offset;
-        for (Piece p : insert) { insertPiece(at, p); at += p.length(); }
-        if (++editsSinceCheck >= 1024) { editsSinceCheck = 0; compactIfSparse(); }
+        for (Piece p : insert) {
+            insertPiece(at, p);
+            at += p.length();
+        }
+        if (++editsSinceCheck >= 1024) {
+            editsSinceCheck = 0; compactIfSparse();
+        }
         return removed;
     }
 
@@ -410,7 +436,10 @@ public final class PieceTree {
         for (int h = height; h > 0; h--) {
             int c = 0;
             // A boundary offset belongs to the LEFT child, so the entry that ends at 'off' is found.
-            while (c < node.count - 1 && off > node.bytes[c]) { off -= node.bytes[c]; c++; }
+            while (c < node.count - 1 && off > node.bytes[c]) {
+                off -= node.bytes[c];
+                c++;
+            }
             pathNode[depth] = node;
             pathIdx[depth++] = c;
             node = ((Internal) node).child(c);

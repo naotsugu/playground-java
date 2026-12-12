@@ -59,7 +59,8 @@ public final class FileScanner {
 
     public FileScanner(MemorySegment seg, LineBreaks lb, List<Charset> candidates, CharsetJudge judge,
                        boolean bomDecided, Listener listener, long chunkSize) {
-        if (chunkSize % 8 != 0) throw new IllegalArgumentException("chunkSize must be a multiple of 8");
+        if (chunkSize % 8 != 0)
+            throw new IllegalArgumentException("chunkSize must be a multiple of 8");
         this.seg = seg;
         this.size = seg.byteSize();
         this.lb = lb;
@@ -126,7 +127,7 @@ public final class FileScanner {
         if (v >= 0) return v;
         int unit = lb.unit();
         long q = lb.nextLf(seg, Math.max(0, c * chunk - unit), size);
-        v = q < 0 ? size : q + unit;
+        v = (q < 0) ? size : q + unit;
         bounds.set(c, v);
         // The same line start also serves every later chunk whose nominal start lies before it,
         // so one huge line is scanned once instead of once per chunk.
@@ -171,8 +172,11 @@ public final class FileScanner {
         if (!done && now - lastNotifyNanos < 200_000_000L) return null;       // throttle UI updates
         lastNotifyNanos = now;
 
-        CharsetGuess.Phase phase = done ? CharsetGuess.Phase.FINAL
-                : bomDecided ? CharsetGuess.Phase.BOM : CharsetGuess.Phase.PROVISIONAL;
+        CharsetGuess.Phase phase = done
+            ? CharsetGuess.Phase.FINAL
+            : bomDecided
+                ? CharsetGuess.Phase.BOM
+                : CharsetGuess.Phase.PROVISIONAL;
         CharsetGuess guess = judge.judge(candidates, aliveSnapshot(), merged, phase);
         ChunkIndex[] prefix = new ChunkIndex[ready];
         for (int i = 0; i < ready; i++) {

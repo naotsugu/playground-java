@@ -114,8 +114,11 @@ final class IndexingWriter implements PieceTree.SegmentSink {
 
     /** Completes the index; {@code expected} is the document length that was supposed to be written. */
     ChunkIndex[] finish(long expected) throws IOException {
-        if (written != expected) throw new IOException("wrote " + written + " bytes, expected " + expected);
-        if (written > chunkStart) closeChunk(written);
+        if (written != expected)
+            throw new IOException("wrote " + written + " bytes, expected " + expected);
+        if (written > chunkStart) {
+            closeChunk(written);
+        }
         return chunks.toArray(new ChunkIndex[0]);
     }
 }

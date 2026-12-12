@@ -12,18 +12,22 @@ public final class ProbeStats {
 
     /** Bytes handed to the decoders (only regions that contain non-ASCII bytes). */
     public long fedBytes;
-    public final long[] misses;        // malformed / unmappable events per candidate
-    public final long[] weird;         // decoded chars that are implausible in real text
-    public final long[] nonAscii;      // decoded non-ASCII chars
+    public final long[] misses;   // malformed / unmappable events per candidate
+    public final long[] weird;    // decoded chars that are implausible in real text
+    public final long[] nonAscii; // decoded non-ASCII chars
     final long[][] missOffsets;
     final int[] missOffsetCount;
 
-    public ProbeStats(int candidates) {
-        misses = new long[candidates];
-        weird = new long[candidates];
-        nonAscii = new long[candidates];
-        missOffsets = new long[candidates][MAX_OFFSETS];
-        missOffsetCount = new int[candidates];
+    /**
+     * Constructor
+     * @param c candidates
+     */
+    public ProbeStats(int c) {
+        misses = new long[c];
+        weird = new long[c];
+        nonAscii = new long[c];
+        missOffsets = new long[c][MAX_OFFSETS];
+        missOffsetCount = new int[c];
     }
 
     void miss(int k, long fileOffset) {
@@ -44,10 +48,10 @@ public final class ProbeStats {
 
     /** Placeholder plausibility rule; the real scoring is expected to be replaced (see CharsetJudge). */
     static boolean isWeird(char c) {
-        return c <= 0x9F                                  // C1 controls
-                || (c >= 0xE000 && c <= 0xF8FF)           // private use
-                || (c >= 0xFF61 && c <= 0xFF9F)           // half-width katakana
-                || c == 0xFFFD || c == 0xFFFE || c == 0xFFFF;
+        return c <= 0x9F                    // C1 controls
+            || (c >= 0xE000 && c <= 0xF8FF) // private use
+            || (c >= 0xFF61 && c <= 0xFF9F) // half-width katakana
+            || c == 0xFFFD || c == 0xFFFE || c == 0xFFFF;
     }
 
     public void merge(ProbeStats o) {

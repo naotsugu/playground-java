@@ -30,29 +30,34 @@ public sealed interface LineBreaks permits LineBreaks.ByteLf, LineBreaks.Utf16Lf
 
     /** One LF = one 0x0A byte. SWAR: 8 bytes per iteration. */
     record ByteLf() implements LineBreaks {
-        private static final long NL = 0x0A0A0A0A0A0A0A0AL;
+        private static final long NL   = 0x0A0A0A0A0A0A0A0AL;
         private static final long LOW7 = 0x7F7F7F7F7F7F7F7FL;
-        private static final java.lang.foreign.ValueLayout.OfLong LE_LONG =
-                JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+        private static final OfLong LE_LONG = JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
         @Override public int unit() { return 1; }
 
         @Override public long nextLf(MemorySegment s, long from, long to) {
             long i = from;
             for (; i + 8 <= to; i += 8) {
-                long x = s.get(LE_LONG, i) ^ NL;                       // LF bytes become 0x00
-                long t = ~(((x & LOW7) + LOW7) | x | LOW7);            // 0x80 exactly at zero bytes
-                if (t != 0) return i + (Long.numberOfTrailingZeros(t) >>> 3);
+                long x = s.get(LE_LONG, i) ^ NL;            // LF bytes become 0x00
+                long t = ~(((x & LOW7) + LOW7) | x | LOW7); // 0x80 exactly at zero bytes
+                if (t != 0) {
+                    return i + (Long.numberOfTrailingZeros(t) >>> 3);
+                }
             }
-            for (; i < to; i++) if (s.get(JAVA_BYTE, i) == '\n') return i;
+            for (; i < to; i++) {
+                if (s.get(JAVA_BYTE, i) == '\n') {
+                    return i;
+                }
+            }
             return -1;
         }
     }
 
     /** One LF = one 16-bit code unit 0x000A. A surrogate can never look like it. */
     record Utf16Lf(boolean bigEndian) implements LineBreaks {
-        private static final java.lang.foreign.ValueLayout.OfShort LE = JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
-        private static final java.lang.foreign.ValueLayout.OfShort BE = JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
+        private static final OfShort LE = JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+        private static final OfShort BE = JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
 
         @Override public int unit() { return 2; }
 

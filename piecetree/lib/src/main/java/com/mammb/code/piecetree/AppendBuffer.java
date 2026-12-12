@@ -123,7 +123,7 @@ final class AppendBuffer implements Store {
 
     @Override
     public long offsetAfterLf(long n) {
-        int lo = 0, hi = chunks.size() - 1;             // last chunk with lfAtStart < n
+        int lo = 0, hi = chunks.size() - 1; // last chunk with lfAtStart < n
         while (lo < hi) {
             int mid = (lo + hi + 1) >>> 1;
             if (chunks.get(mid).lfAtStart < n) {

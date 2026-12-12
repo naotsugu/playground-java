@@ -44,7 +44,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
     private CompletableFuture<LineIndex> scanFuture;
 
     private DocumentSource(Arena arena, MemorySegment seg, LineBreaks lb, int bomLength, Path path,
-                           CharsetGuess initial, ViewListener view) {
+            CharsetGuess initial, ViewListener view) {
         this.arena = arena;
         this.seg = seg;
         this.lb = lb;
@@ -79,17 +79,19 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
 
         // Line-break scheme (and charset, if certain) from the head of the file.
         BomSniffer.Result head = BomSniffer.sniffBom(seg);
-        if (head == null) head = BomSniffer.sniffUtf16WithoutBom(seg);
-        LineBreaks lb = head != null ? head.lineBreaks() : LineBreaks.BYTE;
-        List<Charset> candidates = head != null ? List.of(head.charset()) : defaults;
-        boolean bomDecided = head != null && head.byteOrderMark();
-        int bomLength = head != null ? head.bomLength() : 0;
+        if (head == null) {
+            head = BomSniffer.sniffUtf16WithoutBom(seg);
+        }
+        LineBreaks lb = (head != null) ? head.lineBreaks() : LineBreaks.BYTE;
+        List<Charset> candidates = (head != null) ? List.of(head.charset()) : defaults;
+        boolean bomDecided = (head != null) && head.byteOrderMark();
+        int bomLength = (head != null) ? head.bomLength() : 0;
 
         // Quick synchronous probe of the first ~1 MiB so the first screen already uses a sane charset.
         long probeEnd = seg.byteSize();
         if (probeEnd > (1 << 20)) {
             long q = lb.nextLf(seg, (1 << 20) - lb.unit(), probeEnd);
-            probeEnd = q < 0 ? probeEnd : q + lb.unit();
+            probeEnd = (q < 0) ? probeEnd : q + lb.unit();
         }
         AtomicIntegerArray alive = new AtomicIntegerArray(candidates.size());
         boolean[] aliveFlags = new boolean[candidates.size()];
@@ -131,7 +133,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         }
         // The BOM may have been edited away (or added), so look at the bytes that are really there.
         BomSniffer.Result bom = BomSniffer.sniffBom(seg);
-        int bomLength = bom != null && bom.charset().equals(guess.charset()) ? bom.bomLength() : 0;
+        int bomLength = (bom != null) && bom.charset().equals(guess.charset()) ? bom.bomLength() : 0;
         CharsetGuess g = new CharsetGuess(guess.charset(), guess.confidence(), CharsetGuess.Phase.FINAL, guess.invalid());
         DocumentSource doc = new DocumentSource(arena, seg, lb, bomLength, path, g, view);
         doc.index = new LineIndex(seg, lb, chunks, true);
@@ -183,7 +185,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
         long end = start;
         for (int lines = 0; end < size && lines < maxLines && end - start < maxBytes; lines++) {
             long q = lb.nextLf(seg, end, size);
-            end = q < 0 ? size : q + lb.unit();
+            end = (q < 0) ? size : q + lb.unit();
         }
         end = Math.min(end, start + maxBytes);
         end -= (end - start) % lb.unit();
@@ -206,7 +208,7 @@ public final class DocumentSource implements AutoCloseable, FileScanner.Listener
                 return p;
             }
         }
-        return limit == 0 ? 0 : -1;
+        return (limit == 0) ? 0 : -1;
     }
 
     @Override

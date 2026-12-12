@@ -65,7 +65,9 @@ public final class LineIndex {
         ChunkIndex ch = chunks[c];
         long local = line - firstLine[c];
         long off = ch.cp()[(int) (local / STRIDE)];
-        for (long k = local % STRIDE; k > 0; k--) off = nextLineStart(off, ch.end());
+        for (long k = local % STRIDE; k > 0; k--) {
+            off = nextLineStart(off, ch.end());
+        }
         return off;
     }
 
@@ -98,7 +100,7 @@ public final class LineIndex {
 
     private long nextLineStart(long off, long limit) {
         long q = lb.nextLf(seg, off, limit);
-        return q < 0 ? limit : q + lb.unit();
+        return (q < 0) ? limit : q + lb.unit();
     }
 
     /** Largest c in [0, n) with a[c] <= key (a is non-decreasing, key < a[n]). */
