@@ -34,9 +34,11 @@ public final class DefaultCharsetJudge implements CharsetJudge {
             }
         }
         if (best < 0) best = 0;
-        double confidence = second == Double.MAX_VALUE ? 1.0
-            : (bestCost == 0 && second == 0) ? 0.5
-            : 1.0 - bestCost / second;
+        double confidence = second == Double.MAX_VALUE
+            ? 1.0
+            : (bestCost == 0 && second == 0)
+                ? 0.5
+                : 1.0 - bestCost / second;
         var invalid = new CharsetGuess.InvalidReport(
             s.misses[best],
             Arrays.copyOf(s.missOffsets[best], s.missOffsetCount[best]));

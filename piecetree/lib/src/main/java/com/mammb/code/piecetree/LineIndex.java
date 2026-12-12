@@ -45,7 +45,7 @@ public final class LineIndex {
     public boolean isComplete() { return complete; }
 
     /** Bytes from the start of the file whose lines are fully indexed. */
-    public long coveredBytes() { return chunks.length == 0 ? 0 : chunks[chunks.length - 1].end(); }
+    public long coveredBytes() { return (chunks.length == 0) ? 0 : chunks[chunks.length - 1].end(); }
 
     /** Number of lines that start inside the covered range (exact even for a partial index). */
     public long knownLines() { return firstLine[chunks.length]; }

@@ -48,7 +48,7 @@ final class ChunkProbe {
 
     ProbeStats scan(long start, long end) {
         ProbeStats st = new ProbeStats(decoders.length);
-        if (lb.unit() != 1) {                       // UTF-16: single candidate, decode everything
+        if (lb.unit() != 1) { // UTF-16: single candidate, decode everything
             feed(st, start, end);
             return st;
         }
@@ -56,7 +56,7 @@ final class ChunkProbe {
         while (p < end) {
             long hi = nextNonAscii(p, end);
             if (hi < 0) break;
-            long lf = lb.nextLf(seg, hi, end);      // end of this line = a character boundary
+            long lf = lb.nextLf(seg, hi, end); // end of this line = a character boundary
             long stop = (lf < 0) ? end : lf;
             feed(st, hi, stop);
             p = stop;
