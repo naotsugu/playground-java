@@ -1,6 +1,5 @@
 package com.mammb.code.piecetree;
 
-import com.mammb.code.piecetree.Piece.Source;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.CharBuffer;
@@ -68,8 +67,20 @@ public final class PieceTree {
             lfs = new long[slots];
         }
 
-        final long sumBytes() { long s = 0; for (int i = 0; i < count; i++) s += bytes[i]; return s; }
-        final long sumLfs() { long s = 0; for (int i = 0; i < count; i++) s += lfs[i]; return s; }
+        final long sumBytes() {
+            long s = 0;
+            for (int i = 0; i < count; i++) {
+                s += bytes[i];
+            }
+            return s;
+        }
+        final long sumLfs() {
+            long s = 0;
+            for (int i = 0; i < count; i++) {
+                s += lfs[i];
+            }
+            return s;
+        }
 
         /** Opens a free slot at index i; weights and payload shift right. */
         final void insertSlot(int i) {
@@ -85,7 +96,7 @@ public final class PieceTree {
         /** Moves the upper half of the entries into a new right sibling and returns it. */
         final Node splitHalf() {
             int keep = (count + 1) >>> 1, mv = count - keep;
-            Node right = newEmpty();
+            Node right = empty();
             System.arraycopy(bytes, keep, right.bytes, 0, mv);
             System.arraycopy(lfs, keep, right.lfs, 0, mv);
             movePayload(right, keep, mv);
@@ -95,7 +106,7 @@ public final class PieceTree {
         }
 
         // The base class owns the weights; subclasses own the payload.
-        abstract Node newEmpty();
+        abstract Node empty();
         abstract void shiftPayloadRight(int i, int tail);
         abstract void movePayload(Node to, int from, int n);
     }
@@ -110,9 +121,12 @@ public final class PieceTree {
         void setChild(int i, Node c) { child[i] = c; refresh(i); }
 
         /** Re-reads the weight of entry i from its child (call after the child changed). */
-        void refresh(int i) { bytes[i] = child[i].sumBytes(); lfs[i] = child[i].sumLfs(); }
+        void refresh(int i) {
+            bytes[i] = child[i].sumBytes();
+            lfs[i] = child[i].sumLfs();
+        }
 
-        @Override Node newEmpty() { return new Internal(bytes.length); }
+        @Override Node empty() { return new Internal(bytes.length); }
 
         @Override void shiftPayloadRight(int i, int tail) { System.arraycopy(child, i, child, i + 1, tail); }
 
@@ -125,40 +139,40 @@ public final class PieceTree {
     private static final class Leaf extends Node {
         final long[] start;                         // payload: offset of the bytes inside the store
         final long[] lfBefore;                      // payload: LF units in the store before 'start'
-        final boolean[] added;                      // payload: false = ORIGINAL, true = ADDED
+        final boolean[] append;                      // payload: false = ORIGINAL, true = ADDED
 
         Leaf(int slots) {
             super(slots);
             start = new long[slots];
             lfBefore = new long[slots];
-            added = new boolean[slots];
+            append = new boolean[slots];
         }
 
         Piece piece(int i) {
-            return new Piece(added[i] ? Source.ADDED : Source.ORIGINAL, start[i], bytes[i], lfs[i], lfBefore[i]);
+            return new Piece(append[i], start[i], bytes[i], lfs[i], lfBefore[i]);
         }
 
         void setPiece(int i, Piece p) {
-            added[i] = p.source() == Source.ADDED;
+            append[i] = p.append();
             start[i] = p.start();
             lfBefore[i] = p.lfBefore();
             bytes[i] = p.length();
             lfs[i] = p.lfCount();
         }
 
-        @Override Node newEmpty() { return new Leaf(bytes.length); }
+        @Override Node empty() { return new Leaf(bytes.length); }
 
         @Override void shiftPayloadRight(int i, int tail) {
             System.arraycopy(start, i, start, i + 1, tail);
             System.arraycopy(lfBefore, i, lfBefore, i + 1, tail);
-            System.arraycopy(added, i, added, i + 1, tail);
+            System.arraycopy(append, i, append, i + 1, tail);
         }
 
         @Override void movePayload(Node to, int from, int n) {
             Leaf r = (Leaf) to;
             System.arraycopy(start, from, r.start, 0, n);
             System.arraycopy(lfBefore, from, r.lfBefore, 0, n);
-            System.arraycopy(added, from, r.added, 0, n);
+            System.arraycopy(append, from, r.append, 0, n);
         }
     }
 
@@ -202,7 +216,7 @@ public final class PieceTree {
         this.slots = fanout + 2;
         Leaf first = new Leaf(slots);
         if (doc.size() > 0)
-            leafInsert(first, 0, new Piece(Source.ORIGINAL, 0, doc.size(), orig.totalLf(), 0));
+            leafInsert(first, 0, new Piece(false, 0, doc.size(), orig.totalLf(), 0));
         this.root = first;
     }
 
@@ -229,7 +243,7 @@ public final class PieceTree {
             }
             if (h == 0) {
                 Leaf l = (Leaf) node;
-                long after = store(l.added[c]).offsetAfterLf(l.lfBefore[c] + k);
+                long after = store(l.append[c]).offsetAfterLf(l.lfBefore[c] + k);
                 return base + (after - l.start[c]);
             }
             node = ((Internal) node).child(c);
@@ -251,7 +265,7 @@ public final class PieceTree {
             }
             if (h == 0) {
                 Leaf l = (Leaf) node;
-                return lf + store(l.added[c]).lfBefore(l.start[c] + offset) - l.lfBefore[c];
+                return lf + store(l.append[c]).lfBefore(l.start[c] + offset) - l.lfBefore[c];
             }
             node = ((Internal) node).child(c);
         }
@@ -297,7 +311,7 @@ public final class PieceTree {
             long end = cum + l.bytes[j];
             if (end > from) {
                 long a = Math.max(from, cum), b = Math.min(to, end);
-                store(l.added[j]).copy(l.start[j] + (a - cum), dst, (int) (a - from), (int) (b - a));
+                store(l.append[j]).copy(l.start[j] + (a - cum), dst, (int) (a - from), (int) (b - a));
             }
             cum = end;
         }
@@ -316,7 +330,7 @@ public final class PieceTree {
         }
         Leaf l = (Leaf) node;
         for (int j = 0; j < l.count; j++) {
-            sink.accept(store(l.added[j]).view(l.start[j], l.bytes[j]));
+            sink.accept(store(l.append[j]).view(l.start[j], l.bytes[j]));
         }
     }
 
@@ -415,13 +429,13 @@ public final class PieceTree {
     // ---- Typing fast path -----------------------------------------------------------------------
 
     private boolean canExtend(Piece prev, Piece next) {
-        return prev.source() == Source.ADDED && next.source() == Source.ADDED
+        return prev.append() && next.append()
             && prev.start() + prev.length() == next.start()
             && add.sameChunk(prev.start(), next.start());
     }
 
     private static Piece extend(Piece prev, Piece next) {
-        return new Piece(Source.ADDED, prev.start(), prev.length() + next.length(),
+        return new Piece(true, prev.start(), prev.length() + next.length(),
             prev.lfCount() + next.lfCount(), prev.lfBefore());
     }
 
@@ -450,7 +464,7 @@ public final class PieceTree {
             cum += leaf.bytes[j];
             if (cum > off) return false;
             if (cum == off) {
-                if (!leaf.added[j] || leaf.start[j] + leaf.bytes[j] != np.start()
+                if (!leaf.append[j] || leaf.start[j] + leaf.bytes[j] != np.start()
                     || !add.sameChunk(leaf.start[j], np.start())) return false;
                 leaf.bytes[j] += np.length();
                 leaf.lfs[j] += np.lfCount();
@@ -600,13 +614,13 @@ public final class PieceTree {
      * LF counts come from the store (O(log) via the sparse indexes), never from scanning the piece.
      */
     private Piece[] cut(Piece p, long x, long y) {
-        Store st = store(p.source() == Source.ADDED);
+        Store st = store(p.append());
         long lf0 = x == 0 ? 0 : st.lfBefore(p.start() + x) - p.lfBefore();
         long lf1 = y == x ? lf0 : y == p.length() ? p.lfCount() : st.lfBefore(p.start() + y) - p.lfBefore();
-        Piece left = x > 0 ? new Piece(p.source(), p.start(), x, lf0, p.lfBefore()) : null;
-        Piece mid = new Piece(p.source(), p.start() + x, y - x, lf1 - lf0, p.lfBefore() + lf0);
+        Piece left = x > 0 ? new Piece(p.append(), p.start(), x, lf0, p.lfBefore()) : null;
+        Piece mid = new Piece(p.append(), p.start() + x, y - x, lf1 - lf0, p.lfBefore() + lf0);
         Piece right = y < p.length()
-            ? new Piece(p.source(), p.start() + y, p.length() - y, p.lfCount() - lf1, p.lfBefore() + lf1) : null;
+            ? new Piece(p.append(), p.start() + y, p.length() - y, p.lfCount() - lf1, p.lfBefore() + lf1) : null;
         return new Piece[] {left, mid, right};
     }
 

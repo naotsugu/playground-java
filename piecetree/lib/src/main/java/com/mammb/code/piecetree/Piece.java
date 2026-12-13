@@ -8,7 +8,5 @@ package com.mammb.code.piecetree;
  * @param lfBefore number of LF code units in the store before {@code start}; together with
  *                 {@code lfCount} this maps "k-th LF of the piece" to "(lfBefore + k)-th LF of the store"
  */
-public record Piece(Source source, long start, long length, long lfCount, long lfBefore) {
-
-    public enum Source { ORIGINAL, ADDED }
+public record Piece(boolean append, long start, long length, long lfCount, long lfBefore) {
 }

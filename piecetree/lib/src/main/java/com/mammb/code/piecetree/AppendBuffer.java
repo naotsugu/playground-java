@@ -76,7 +76,7 @@ final class AppendBuffer implements Store {
             }
             p = q + unit;
         }
-        return new Piece(Piece.Source.ADDED, globalStart, data.length, totalLf - lfBefore, lfBefore);
+        return new Piece(true, globalStart, data.length, totalLf - lfBefore, lfBefore);
     }
 
     /** True if both offsets live in the same chunk (adjacent pieces may only be merged then). */

@@ -48,7 +48,8 @@ final class ChunkProbe {
 
     ProbeStats scan(long start, long end) {
         ProbeStats st = new ProbeStats(decoders.length);
-        if (lb.unit() != 1) { // UTF-16: single candidate, decode everything
+        if (lb.unit() != 1) {
+            // UTF-16: single candidate, decode everything
             feed(st, start, end);
             return st;
         }

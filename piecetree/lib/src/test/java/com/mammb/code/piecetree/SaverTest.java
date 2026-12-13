@@ -126,7 +126,7 @@ class SaverTest {
 
         assertArrayEquals(ref, Files.readAllBytes(b), "new file");
         assertArrayEquals(orig, Files.readAllBytes(a), "source untouched");
-        assertEquals(b.toRealPath(), res.doc().path(), "the document now points at the new file");
+        assertEquals(b.toAbsolutePath(), res.doc().path().toAbsolutePath(), "the document now points at the new file");
         assertTreeMatches("save as: index", res.tree(), ref, 1, r, true);
         res.doc().close();
     }
