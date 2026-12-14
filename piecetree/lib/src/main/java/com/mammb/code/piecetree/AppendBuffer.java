@@ -15,7 +15,7 @@ import java.util.ArrayList;
  * </ul>
  * Not thread-safe; owned by one PieceTree.
  */
-final class AppendBuffer implements Store {
+final class AppendBuffer implements Buffer {
 
     private static final class Chunk {
         final byte[] data;

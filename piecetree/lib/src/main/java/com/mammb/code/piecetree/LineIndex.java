@@ -185,5 +185,5 @@ public final class LineIndex {
         }
         return lo;
     }
-    
+
 }

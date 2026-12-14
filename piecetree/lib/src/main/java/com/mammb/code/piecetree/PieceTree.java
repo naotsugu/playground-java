@@ -112,7 +112,7 @@ public final class PieceTree {
     }
 
     private static final class Internal extends Node {
-        final Node[] child;                         // payload: child subtree
+        final Node[] child; // payload: child subtree
 
         Internal(int slots) { super(slots); child = new Node[slots]; }
 
@@ -187,8 +187,8 @@ public final class PieceTree {
 
     private final DocumentSource doc;
     private final int unit;
-    private final Store original;
-    private final AppendBuffer add;
+    private final Buffer readBuf;
+    private final AppendBuffer appendBuf;
     private final int cap;
     private final int slots;
     private final ArrayDeque<Edit> undoStack = new ArrayDeque<>();
@@ -209,9 +209,9 @@ public final class PieceTree {
             throw new IllegalArgumentException("fanout must be >= 4");
         this.doc = doc;
         this.unit = doc.lineBreaks().unit();
-        Store.Original orig = new Store.Original(doc.segment(), doc.index());
-        this.original = orig;
-        this.add = new AppendBuffer(doc.lineBreaks(), addChunkSize, addStride);
+        ReadBuffer orig = new ReadBuffer(doc.segment(), doc.index());
+        this.readBuf = orig;
+        this.appendBuf = new AppendBuffer(doc.lineBreaks(), addChunkSize, addStride);
         this.cap = fanout;
         this.slots = fanout + 2;
         Leaf first = new Leaf(slots);
@@ -356,7 +356,7 @@ public final class PieceTree {
         checkAligned(offset, bytes.length);
         if (offset > length()) throw new IndexOutOfBoundsException("offset " + offset);
         if (bytes.length == 0) return;
-        Piece np = add.append(bytes);
+        Piece np = appendBuf.append(bytes);
         redoStack.clear();
 
         Edit top = undoStack.peekFirst();
@@ -431,7 +431,7 @@ public final class PieceTree {
     private boolean canExtend(Piece prev, Piece next) {
         return prev.append() && next.append()
             && prev.start() + prev.length() == next.start()
-            && add.sameChunk(prev.start(), next.start());
+            && appendBuf.sameChunk(prev.start(), next.start());
     }
 
     private static Piece extend(Piece prev, Piece next) {
@@ -465,7 +465,7 @@ public final class PieceTree {
             if (cum > off) return false;
             if (cum == off) {
                 if (!leaf.append[j] || leaf.start[j] + leaf.bytes[j] != np.start()
-                    || !add.sameChunk(leaf.start[j], np.start())) return false;
+                    || !appendBuf.sameChunk(leaf.start[j], np.start())) return false;
                 leaf.bytes[j] += np.length();
                 leaf.lfs[j] += np.lfCount();
                 for (int d = 0; d < depth; d++) {
@@ -595,7 +595,7 @@ public final class PieceTree {
 
     // ---- Helpers --------------------------------------------------------------------------------
 
-    private Store store(boolean added) { return added ? add : original; }
+    private Buffer store(boolean added) { return added ? appendBuf : readBuf; }
 
     private static void leafInsert(Leaf l, int i, Piece p) {
         l.insertSlot(i);
@@ -614,7 +614,7 @@ public final class PieceTree {
      * LF counts come from the store (O(log) via the sparse indexes), never from scanning the piece.
      */
     private Piece[] cut(Piece p, long x, long y) {
-        Store st = store(p.append());
+        Buffer st = store(p.append());
         long lf0 = x == 0 ? 0 : st.lfBefore(p.start() + x) - p.lfBefore();
         long lf1 = y == x ? lf0 : y == p.length() ? p.lfCount() : st.lfBefore(p.start() + y) - p.lfBefore();
         Piece left = x > 0 ? new Piece(p.append(), p.start(), x, lf0, p.lfBefore()) : null;
