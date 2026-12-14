@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
  */
 public final class FileScanner {
 
+    /** Chunk size : 16 MiB */
     public static final long DEFAULT_CHUNK = 16L << 20;
 
     /** Callbacks run on a worker thread; hand off to the UI thread and return quickly. */
