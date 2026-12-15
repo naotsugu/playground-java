@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import com.mammb.code.piecetree.Buffer.ReadBuffer;
+import com.mammb.code.piecetree.Buffer.AppendBuffer;
 
 /**
  * Editable view over an immutable original file plus an append-only add buffer.
@@ -45,6 +47,16 @@ public final class PieceTree {
 
     public static final int DEFAULT_FANOUT = 32;
     private static final int MAX_HEIGHT = 32;
+
+    /**
+     * A contiguous byte range of one of the two immutable stores.
+     *
+     * @param start    offset inside the store (ORIGINAL: file offset, ADDED: add-buffer offset)
+     * @param lfCount  number of LF code units inside the piece
+     * @param lfBefore number of LF code units in the store before {@code start}; together with
+     *                 {@code lfCount} this maps "k-th LF of the piece" to "(lfBefore + k)-th LF of the store"
+     */
+    public record Piece(boolean append, long start, long length, long lfCount, long lfBefore) { }
 
     /** Receives the document's bytes, in order, as views into the stores (used by {@link Saver}). */
     interface SegmentSink {
@@ -550,8 +562,15 @@ public final class PieceTree {
             Node child = in.child(c);
             long s = cum, e = cum + in.bytes[c];
             cum = e;
-            if (e <= a || s >= b) { kept[m++] = child; continue; }
-            if (a <= s && e <= b) { collect(child, h - 1, out); continue; }          // fully covered
+            if (e <= a || s >= b) {
+                kept[m++] = child;
+                continue;
+            }
+            if (a <= s && e <= b) {
+                // fully covered
+                collect(child, h - 1, out);
+                continue;
+            }
             Node sib = removeRec(child, h - 1, Math.max(a, s) - s, Math.min(b, e) - s, out);
             if (child.count > 0) kept[m++] = child;
             if (sib != null) kept[m++] = sib;
@@ -572,8 +591,8 @@ public final class PieceTree {
             cum = e;
             Piece p = l.piece(k);
             if (e <= a || s >= b) { kept[m++] = p; continue; }
-            long x = Math.max(a, s) - s, y = Math.min(b, e) - s;                      // cut [x, y) of this piece
-            Piece[] parts = cut(p, x, y);                                             // {left, removed, right}
+            long x = Math.max(a, s) - s, y = Math.min(b, e) - s; // cut [x, y) of this piece
+            Piece[] parts = cut(p, x, y);                        // {left, removed, right}
             if (parts[0] != null) kept[m++] = parts[0];
             out.add(parts[1]);
             if (parts[2] != null) kept[m++] = parts[2];
@@ -668,7 +687,7 @@ public final class PieceTree {
             level = up;
             h++;
         }
-        root = level.get(0);
+        root = level.getFirst();
         height = h;
     }
 
