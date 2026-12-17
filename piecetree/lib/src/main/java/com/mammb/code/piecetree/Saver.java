@@ -91,7 +91,7 @@ public final class Saver {
             ? target.toRealPath()
             : target.toAbsolutePath().normalize();
         Path tmp = createTempBeside(real);
-        boolean tmpConsumed = false;                    // true once the temp file is the target or the recovery file
+        boolean tmpConsumed = false; // true once the temp file is the target or the recovery file
         try {
             LineIndex.ChunkIndex[] chunks;
             try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
@@ -114,8 +114,8 @@ public final class Saver {
             try {
                 o.mover.move(tmp, real);
             } catch (IOException e) {
-                if (!closed) throw e;                   // nothing was released: the old state is intact
-                tmpConsumed = true;                     // keep the temp file: it is the only copy of the edits
+                if (!closed) throw e;  // nothing was released: the old state is intact
+                tmpConsumed = true;    // keep the temp file: it is the only copy of the edits
                 Result rec = null;
                 try {
                     rec = reopen(tmp, oldDoc, chunks, o);
@@ -146,7 +146,8 @@ public final class Saver {
         for (int attempt = 0; ; attempt++) {
             String name = "." + real.getFileName() + "." + Long.toHexString(ThreadLocalRandom.current().nextLong()) + ".saving";
             try {
-                return Files.createFile(dir.resolve(name));     // default permissions, like a new file
+                // default permissions, like a new file
+                return Files.createFile(dir.resolve(name));
             } catch (FileAlreadyExistsException e) {
                 if (attempt >= 20) throw e;
             }
