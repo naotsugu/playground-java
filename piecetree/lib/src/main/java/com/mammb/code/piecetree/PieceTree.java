@@ -25,7 +25,7 @@ import com.mammb.code.piecetree.Buffer.AppendBuffer;
  *   <li>every entry has a payload: an {@link Internal} entry points to a child node, a {@link Leaf}
  *       entry says where its bytes live in a store ({@code start}, {@code lfBefore}, {@code added}).</li>
  * </ul>
- * A {@link Piece} is "payload + weight" of one leaf entry. It is materialised only at the edges
+ * A {@link Piece} is "payload + weight" of one leaf entry. It is materialized only at the edges
  * (undo history, cut results, add-buffer results) and only through {@code Leaf.piece(i)} /
  * {@code Leaf.setPiece(i, p)}, the counterpart of {@code Internal.child(i)} / {@code setChild(i, c)}.
  *
@@ -151,7 +151,7 @@ public final class PieceTree {
     private static final class Leaf extends Node {
         final long[] start;                         // payload: offset of the bytes inside the store
         final long[] lfBefore;                      // payload: LF units in the store before 'start'
-        final boolean[] append;                      // payload: false = ORIGINAL, true = ADDED
+        final boolean[] append;                     // payload: false = ORIGINAL, true = ADDED
 
         Leaf(int slots) {
             super(slots);
@@ -192,7 +192,11 @@ public final class PieceTree {
     private record Edit(long offset, List<Piece> removed, List<Piece> inserted) {
         long removedLen() { return sum(removed); }
         long insertedLen() { return sum(inserted); }
-        private static long sum(List<Piece> l) { long s = 0; for (Piece p : l) s += p.length(); return s; }
+        private static long sum(List<Piece> l) {
+            long s = 0;
+            for (Piece p : l) s += p.length();
+            return s;
+        }
     }
 
     // ---- State ----------------------------------------------------------------------------------
@@ -211,7 +215,9 @@ public final class PieceTree {
     private int height;                                        // 0 = the root is a Leaf
     private int editsSinceCheck;
 
-    public PieceTree(DocumentSource doc) { this(doc, 1 << 20, LineIndex.STRIDE, DEFAULT_FANOUT); }
+    public PieceTree(DocumentSource doc) {
+        this(doc, 1 << 20, LineIndex.STRIDE, DEFAULT_FANOUT);
+    }
 
     /** Add-buffer chunk size, checkpoint stride and fanout are tunable mainly so tests can stress them. */
     PieceTree(DocumentSource doc, int addChunkSize, int addStride, int fanout) {
