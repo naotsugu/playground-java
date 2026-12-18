@@ -52,6 +52,22 @@ public interface CharsetDetector {
         return false;
     }
 
+    /**
+     * Returns {@code true} if this detector is currently at a complete character/code-unit boundary
+     * with no pending multi-byte sequence at EOF.
+     */
+    default boolean isComplete() {
+        return true;
+    }
+
+    /**
+     * Returns {@code true} if this detector is currently in a steady state where any number of
+     * pure-ASCII words ({@code 0x01..0x7F}) leave its state and score unchanged.
+     */
+    default boolean isAsciiNeutral() {
+        return false;
+    }
+
     /** Creates a fresh instance with independent state for a new session. */
     CharsetDetector newInstance();
 }

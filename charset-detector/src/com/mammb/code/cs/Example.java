@@ -20,14 +20,17 @@ public class Example {
     /**
      * Scans a {@link MemorySegment} with a SWAR single-byte newline loop while detecting its charset,
      * restarting with a multi-byte indexer if UTF-16 or UTF-32 is detected.
+     *
+     * <p>Note: any line offsets recorded while {@code stillDetecting} is {@code true} are speculative
+     * and must be discarded if {@link DetectionStatus#ABORT_AND_RESTART_MULTI_BYTE} occurs.
      */
     public void indexChunk(MemorySegment segment, CharsetEstimator estimator) {
 
-        // Pre-check BOM once before parallel chunking
+        // Pre-check BOM once on the whole file before any parallel chunking
         CharsetGuess bomGuess = estimator.detectBom(segment);
         if (bomGuess != null && bomGuess.unitBytes() > 1) {
             // Jump directly to the 2/4-byte indexer for UTF-16/UTF-32
-            runMultiByteIndexer(segment, bomGuess.charset(), bomGuess.unitBytes());
+            runMultiByteIndexer(segment, bomGuess.charset(), bomGuess.unitBytes(), bomGuess.resolvedOffset());
             return;
         }
 
@@ -35,23 +38,23 @@ public class Example {
         CharsetEstimator.Session session = estimator.newSession();
         boolean stillDetecting = (bomGuess == null);
 
-        long offset = 0;
+        long offset = (bomGuess != null) ? bomGuess.resolvedOffset() : 0L;
         long limit = segment.byteSize();
         long vectorLimit = limit - 8;
 
         while (offset <= vectorLimit) {
             long word = segment.get(LE_LONG, offset);
 
-            // SWAR checks for any NUL byte (0x00) and any non-ASCII byte (>= 0x80)
-            boolean hasZeroByte = ((word - BROADCAST_01) & ~word & BROADCAST_80) != 0;
-            boolean hasHighBit  = (word & BROADCAST_80) != 0;
-
             if (stillDetecting) {
+                // SWAR checks for any NUL byte (0x00) and any non-ASCII byte (>= 0x80)
+                boolean hasZeroByte = ((word - BROADCAST_01) & ~word & BROADCAST_80) != 0;
+                boolean hasHighBit  = (word & BROADCAST_80) != 0;
+
                 DetectionStatus status = session.feedWord(word, offset, hasZeroByte, hasHighBit);
                 if (status == DetectionStatus.ABORT_AND_RESTART_MULTI_BYTE) {
-                    // Abort single-byte SWAR scanning and restart with a multi-byte indexer
+                    // Discard speculative single-byte offsets and restart with a multibyte indexer
                     CharsetGuess guess = session.currentBestGuess();
-                    runMultiByteIndexer(segment, guess.charset(), guess.unitBytes());
+                    runMultiByteIndexer(segment, guess.charset(), guess.unitBytes(), 0L);
                     return;
                 } else if (status == DetectionStatus.RESOLVED_SINGLE_BYTE) {
                     // Single-byte charset resolved; skip detection for remaining bytes
@@ -74,7 +77,7 @@ public class Example {
                 DetectionStatus status = session.feedByte(b, offset);
                 if (status == DetectionStatus.ABORT_AND_RESTART_MULTI_BYTE) {
                     CharsetGuess guess = session.currentBestGuess();
-                    runMultiByteIndexer(segment, guess.charset(), guess.unitBytes());
+                    runMultiByteIndexer(segment, guess.charset(), guess.unitBytes(), 0L);
                     return;
                 } else if (status == DetectionStatus.RESOLVED_SINGLE_BYTE) {
                     stillDetecting = false;
@@ -88,7 +91,8 @@ public class Example {
         // Return finalCharset to caller
     }
 
-    private void runMultiByteIndexer(MemorySegment segment, java.nio.charset.Charset charset, int unitBytes) {
-        // Line-indexing logic for UTF-16 (2-byte units) or UTF-32 (4-byte units)
+    private void runMultiByteIndexer(
+        MemorySegment segment, java.nio.charset.Charset charset, int unitBytes, long startOffset) {
+        // Line-indexing logic for UTF-16 (2-byte units) or UTF-32 (4-byte units) starting at startOffset
     }
 }

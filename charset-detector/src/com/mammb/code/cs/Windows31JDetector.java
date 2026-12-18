@@ -24,9 +24,15 @@ public final class Windows31JDetector implements CharsetDetector {
 
     @Override
     public boolean feedAsciiWord(long word, long offset) {
-        // A trail byte in 0x40..0x7E may follow a pending lead byte
         if (leadByte == -1) return true;
-        return CharsetDetector.super.feedAsciiWord(word, offset);
+        // A pending lead byte can be completed in O(1) if byte 0 is a valid ASCII-range trail byte (0x40..0x7E)
+        int b0 = (int) (word & 0xFF);
+        if (b0 >= 0x40 && b0 <= 0x7E) {
+            leadByte = -1;
+            doubleByteChars++;
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -57,7 +63,19 @@ public final class Windows31JDetector implements CharsetDetector {
     @Override
     public int currentScore() {
         if (doubleByteChars == 0 && halfWidthKana == 0) return 55;
+        // Cap score when only half-width katakana bytes appear, as they overlap with 2-byte UTF-8 sequences
+        if (doubleByteChars == 0) return Math.min(72, 58 + halfWidthKana);
         return Math.min(95, 70 + (doubleByteChars * 2) + halfWidthKana);
+    }
+
+    @Override
+    public boolean isComplete() {
+        return leadByte == -1;
+    }
+
+    @Override
+    public boolean isAsciiNeutral() {
+        return leadByte == -1;
     }
 
     @Override

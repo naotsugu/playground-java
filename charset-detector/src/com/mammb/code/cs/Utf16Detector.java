@@ -30,8 +30,19 @@ public final class Utf16Detector implements CharsetDetector {
 
     @Override
     public boolean feedAsciiWord(long word, long offset) {
-        // Eliminate on 8 consecutive non-NUL ASCII bytes (no zero high bytes and no non-ASCII bytes)
-        return false;
+        if (highSurrogatePending) {
+            if (firstByte == -1) {
+                // Two 0x01..0x7F bytes cannot form a low surrogate (0xDC00..0xDFFF)
+                return false;
+            }
+            return CharsetDetector.super.feedAsciiWord(word, offset);
+        }
+        if (firstByte == -1) {
+            // 8 bytes in 0x01..0x7F form 4 valid non-surrogate BMP code units (0x0101..0x7F7F)
+            codeUnits += 4;
+            return true;
+        }
+        return CharsetDetector.super.feedAsciiWord(word, offset);
     }
 
     @Override
@@ -58,10 +69,15 @@ public final class Utf16Detector implements CharsetDetector {
             return false;
         }
 
-        if ((charVal & 0xFF00) == 0) {
+        // Count only printable/Latin/whitespace single-byte chars, avoiding C0 control values from UTF-32 data
+        if ((charVal & 0xFF00) == 0 && isLikelyLatinOrWhitespace(charVal)) {
             expectedNulls++;
         }
         return true;
+    }
+
+    private static boolean isLikelyLatinOrWhitespace(int charVal) {
+        return charVal >= 0x20 || charVal == '\n' || charVal == '\r' || charVal == '\t' || charVal == '\f';
     }
 
     @Override
@@ -73,7 +89,12 @@ public final class Utf16Detector implements CharsetDetector {
 
     @Override
     public boolean isConclusive() {
-        return codeUnits >= 6 && expectedNulls >= 3 && !highSurrogatePending;
+        return codeUnits >= 6 && expectedNulls >= 3 && !highSurrogatePending && firstByte == -1;
+    }
+
+    @Override
+    public boolean isComplete() {
+        return firstByte == -1 && !highSurrogatePending;
     }
 
     @Override
