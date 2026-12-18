@@ -1,0 +1,67 @@
+package com.mammb.code.cs;
+
+import java.nio.charset.Charset;
+
+/**
+ * Streaming detector for Windows-31J (MS932).
+ * Validates lead/trail byte ranges and half-width katakana while rejecting {@code 0x00}.
+ */
+public final class Windows31JDetector implements CharsetDetector {
+    private static final Charset WINDOWS_31J = Charset.forName("windows-31j");
+    private int leadByte = -1;
+    private int doubleByteChars = 0;
+    private int halfWidthKana = 0;
+
+    @Override
+    public Charset targetCharset() {
+        return WINDOWS_31J;
+    }
+
+    @Override
+    public int unitBytes() {
+        return 1;
+    }
+
+    @Override
+    public boolean feedAsciiWord(long word, long offset) {
+        // A trail byte in 0x40..0x7E may follow a pending lead byte
+        if (leadByte == -1) return true;
+        return CharsetDetector.super.feedAsciiWord(word, offset);
+    }
+
+    @Override
+    public boolean feed(int b, long offset) {
+        if (b == 0x00) return false;
+
+        if (leadByte == -1) {
+            if (b < 0x80) return true;
+            if (b >= 0xA1 && b <= 0xDF) {
+                halfWidthKana++;
+                return true;
+            }
+            if ((b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC)) {
+                leadByte = b;
+                return true;
+            }
+            return false;
+        } else {
+            if ((b >= 0x40 && b <= 0x7E) || (b >= 0x80 && b <= 0xFC)) {
+                leadByte = -1;
+                doubleByteChars++;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    @Override
+    public int currentScore() {
+        if (doubleByteChars == 0 && halfWidthKana == 0) return 55;
+        return Math.min(95, 70 + (doubleByteChars * 2) + halfWidthKana);
+    }
+
+    @Override
+    public CharsetDetector newInstance() {
+        return new Windows31JDetector();
+    }
+}
